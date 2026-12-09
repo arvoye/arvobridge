@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.workbench/
+.workbench-worktrees/
+node_modules/
+.preview-build/
+*.token
+*.key
+*.log
+*.tgz
+.tmp-handoff-*
+coverage/

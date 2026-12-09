@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workbench 人工审批</title>
+  <link rel="stylesheet" href="/approvals/style.css">
+  <script type="module" src="/approvals/app.js"></script>
+</head>
+<body>
+  <main>
+    <header><h1>Workbench 人工审批</h1><button id="lock" type="button" hidden>锁定</button></header>
+    <form id="unlock" hidden autocomplete="off">
+      <label for="key">人工审批密钥</label>
+      <input id="key" type="password" autocomplete="off" pattern="[a-f0-9]{64}" minlength="64" maxlength="64" required>
+      <button type="submit">查看待审批</button>
+    </form>
+    <p id="status" role="status"></p>
+    <section id="requests" aria-label="待审批请求"></section>
+  </main>
+</body>
+</html>

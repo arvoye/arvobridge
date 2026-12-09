@@ -1,0 +1,72 @@
+{
+  "name": "arvobridge",
+  "version": "0.5.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "author": "Arvoye",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/arvoye/arvobridge.git"
+  },
+  "homepage": "https://github.com/arvoye/arvobridge#readme",
+  "bugs": {
+    "url": "https://github.com/arvoye/arvobridge/issues"
+  },
+  "description": "A lightweight bridge between AI chat and local coding agents.",
+  "type": "module",
+  "bin": {
+    "arvobridge": "./src/cli.js"
+  },
+  "files": [
+    "src/",
+    "adapters/",
+    "scripts/",
+    "README.md",
+    "README.zh-CN.md",
+    "DEPLOYMENT.md",
+    "DEPLOYMENT.zh-CN.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/",
+    "docs/",
+    "LICENSE",
+    ".env.example"
+  ],
+  "keywords": [
+    "mcp",
+    "mcp-apps",
+    "ai-agent",
+    "codex",
+    "antigravity",
+    "acp",
+    "coding-agent",
+    "ntfy",
+    "local-first",
+    "workbench"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.js",
+    "smoke": "node src/cli.js smoke",
+    "doctor": "node src/cli.js doctor",
+    "check": "node src/cli.js check",
+    "start:workbench": "node src/cli.js workbench",
+    "start:gateway": "node src/cli.js gateway",
+    "approval-key": "node src/cli.js approval-key",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5",
+    "mcp-oauth-server": "1.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  }
+}
