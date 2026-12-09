@@ -6,7 +6,7 @@
 <p align="center">v0.5.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><strong><a href="#快速开始">快速开始</a></strong> · <a href="#核心功能">核心功能</a> · <a href="#架构">架构</a> · <a href="./README.md">English</a></p>
 
-适合习惯在 AI 对话里规划、让本机 Agent 写代码，并想在离开电脑后继续跟进的人。
+适合习惯在 AI 对话里规划、让本机 Agent 写代码，并想在离开电脑后继续跟进的人。 可复用已有的 Coding Agent、熟悉的 AI 对话和现有订阅。ArvoBridge 不要求额外购买模型 API，也不要求切换到专用聊天客户端。
 
 ## 快速开始
 
@@ -44,11 +44,21 @@ PowerShell 若拦截 `npm.ps1`，改用 `npm.cmd`。看到 `READY` 后按上方�
 - **直接核对交付。** 在对话里读工作区文件、交换原件，支持相应组件的客户端还能内嵌看图和标注。
 - **保留各 Harness 的原生能力。** 会话分支、Skill、审查和图片输入随适配器及本机运行时而异。[Agent 兼容性](./docs/ARCHITECTURE.md)
 
+**额度查询与跨 Agent 原生会话交接** · 根据历史工作流生成的场景演示
+
 <p align="center">
-  <a href="./docs/assets/native-session-handoff.png"><img src="./docs/assets/native-session-handoff.png" width="360" alt="真实对话中的工具调用和原生会话交接卡。"></a>
+  <a href="./docs/assets/demo-01-quota.png"><img src="./docs/assets/demo-01-quota.png" width="32%" alt="额度查询场景演示"></a>
+  <a href="./docs/assets/demo-02-handoff.png"><img src="./docs/assets/demo-02-handoff.png" width="32%" alt="跨 Agent 原生会话交接场景演示"></a>
 </p>
 
-上图是真实的原生会话交接。[更多演示和实录](./docs/DEMOS.zh-CN.md)包括额度对比、手机审批和交付验收。六张场景图根据历史工作流生成。
+**手机通知与远程审批** · 同一次测试的真实截图
+
+<p align="center">
+  <a href="./docs/assets/mobile-notifications.png"><img src="./docs/assets/mobile-notifications.png" width="44%" alt="手机收到任务与待审批通知"></a>
+  <a href="./docs/assets/mobile-approval.png"><img src="./docs/assets/mobile-approval.png" width="25%" alt="手机审批页显示命令与审批选项"></a>
+</p>
+
+[更多演示及原生会话交接实录](./docs/DEMOS.zh-CN.md)
 
 ## 架构
 

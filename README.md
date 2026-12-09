@@ -6,7 +6,7 @@
 <p align="center">v0.5.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><strong><a href="#quick-start">Quick start</a></strong> · <a href="#features">Features</a> · <a href="#architecture">Architecture</a> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-For people who plan in AI chat, build with local agents, and want to keep following the work away from their desk.
+For people who plan in AI chat, build with local agents, and want to keep following the work away from their desk. Keep using your existing coding agents, AI chats, and subscriptions. ArvoBridge requires neither a separate model API purchase nor a dedicated chat client.
 
 ## Quick start
 
@@ -44,11 +44,21 @@ If PowerShell blocks `npm.ps1`, use `npm.cmd`. Once you see `READY`, follow a co
 - **Review the actual output.** Read workspace files, exchange originals, and use inline galleries and annotations in clients that support them.
 - **Use each harness’s native capabilities.** Session forks, skills, reviews, and image input depend on the adapter and runtime. [Agent compatibility](./docs/ARCHITECTURE.md)
 
+**Quota check and native-session handoff** · Illustrations generated from past workflows
+
 <p align="center">
-  <a href="./docs/assets/native-session-handoff.png"><img src="./docs/assets/native-session-handoff.png" width="360" alt="Actual chat showing a tool call and a native-session handoff card."></a>
+  <a href="./docs/assets/demo-01-quota.png"><img src="./docs/assets/demo-01-quota.png" width="32%" alt="Illustrated quota check"></a>
+  <a href="./docs/assets/demo-02-handoff.png"><img src="./docs/assets/demo-02-handoff.png" width="32%" alt="Illustrated native-session handoff between agents"></a>
 </p>
 
-Actual chat capture of a native-session handoff. [More demos and real records](./docs/DEMOS.md) include quota comparisons, phone approvals, and delivery review. The six illustrated scenes were generated from earlier workflows.
+**Phone notifications and remote approval** · Real screenshots from the same test
+
+<p align="center">
+  <a href="./docs/assets/mobile-notifications.png"><img src="./docs/assets/mobile-notifications.png" width="44%" alt="Phone notifications for a task and approval request"></a>
+  <a href="./docs/assets/mobile-approval.png"><img src="./docs/assets/mobile-approval.png" width="25%" alt="Phone approval page showing the command and approval options"></a>
+</p>
+
+[More demos and the original native-session handoff capture](./docs/DEMOS.md)
 
 ## Architecture
 

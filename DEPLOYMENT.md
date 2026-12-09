@@ -43,7 +43,7 @@ By default, ArvoBridge can discover sibling projects and accept existing absolut
 
 We recommend [ngrok](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart). With v0.5.0 on Windows and Node.js 24, this setup was used to authorize ChatGPT web via OAuth and read a sample file.
 
-1. Install and sign in to ngrok, then configure the account’s Authtoken locally. Run `ngrok http 127.0.0.1:38782` in a separate process, using the actual gateway port. Forward only the gateway. Check the HTTPS address and use a stable domain from your account. If a tunnel is already using the domain, confirm what it serves before switching it, or use a different domain.
+1. Install and sign in to ngrok, then run `ngrok config add-authtoken "YOUR_NGROK_AUTHTOKEN"`. Replace the placeholder with your token and keep it on this machine. Run `ngrok http 127.0.0.1:38782` in a separate process, using the actual gateway port. Forward only the gateway. Check the HTTPS address and use a stable domain from your account. If a tunnel is already using the domain, confirm what it serves before switching it, or use a different domain.
 2. Create or edit `.env.local` in the source root with your HTTPS base URL. Include the second line for ChatGPT web. Bearer clients and phone notifications only need the first.
 
    ```dotenv

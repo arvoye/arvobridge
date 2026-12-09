@@ -43,7 +43,7 @@ npm start
 
 推荐 [ngrok](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart)。v0.5.0 在 Windows 与 Node.js 24 上已用它完成 ChatGPT 网页 OAuth 授权和样例文件读取。
 
-1. 安装并登录 ngrok，在本机配置账号的 Authtoken。另开进程运行 `ngrok http 127.0.0.1:38782`，使用实际网关端口，只转发网关。查看 HTTPS 地址，并选用账号的稳定域名。已有隧道占用该域名时，先确认归属，再切换原隧道或改用另一个域名。
+1. 安装并登录 ngrok，用 `ngrok config add-authtoken "YOUR_NGROK_AUTHTOKEN"` 配置账号令牌。将占位符换成实际值，令牌留在本机。另开进程运行 `ngrok http 127.0.0.1:38782`，使用实际网关端口，只转发网关。查看 HTTPS 地址，并选用账号的稳定域名。已有隧道占用该域名时，先确认归属，再切换原隧道或改用另一个域名。
 2. 在源码根目录创建或编辑 `.env.local`，写入实际 HTTPS 根地址。接入 ChatGPT 网页时再加第二行，单用 Bearer 或手机通知只需第一行。
 
    ```dotenv
