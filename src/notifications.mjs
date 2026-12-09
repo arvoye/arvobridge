@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -45,11 +46,28 @@ export class NotificationStore {
         schema: 1,
         next_event_id: Number.isSafeInteger(raw.next_event_id) && raw.next_event_id >= 1 ? raw.next_event_id : 1,
         events: raw.events.slice(-MAX_EVENTS),
+        detail_key: raw.detail_key,
         consumers: raw.consumers && typeof raw.consumers === 'object' ? raw.consumers : {},
       };
     } catch {
       this.data = { schema: 1, next_event_id: 1, events: [], consumers: {} };
     }
+  }
+
+  detailProof(eventId) {
+    if (!this.data.detail_key) {
+      this.data.detail_key = randomBytes(32).toString('hex');
+      try { this.save(); } catch { delete this.data.detail_key; return null; }
+    }
+    return createHmac('sha256', this.data.detail_key).update(String(eventId)).digest('hex');
+  }
+
+  detail(eventId, proof) {
+    if (!this.data.detail_key || !/^[a-f0-9]{64}$/.test(proof)) return null;
+    const expected = this.detailProof(eventId);
+    if (!timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(proof, 'hex'))) return null;
+    const event = this.get(eventId);
+    return event && Date.now() - event.at < 12 * 3600_000 ? event : null;
   }
 
   get lastEventId() {

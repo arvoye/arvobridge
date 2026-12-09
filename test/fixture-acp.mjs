@@ -131,7 +131,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       }
       if (isAgy && text === 'hold for steer') {
         pendingSteer = { id, sessionId: params.sessionId, text };
-        chunk(params.sessionId, 'agent_message_chunk', 'working...');
+        chunk(params.sessionId, 'agent_message_chunk', 'Finished reading the fixture input.');
         continue;
       }
       if (text.endsWith('silent handoff')) {

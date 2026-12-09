@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderApprovalTicketHtml, renderExpiredTicketHtml } from './approval-tickets.mjs';
+import { renderApprovalTicketHtml, renderExpiredTicketHtml, renderNotificationDetailHtml, renderQuestionTicketHtml } from './approval-tickets.mjs';
 import { CodexRuntimeError } from './codex-runtime.mjs';
 import { CouncilManager } from './council.mjs';
 import { Workbench, RequestError } from './workbench.mjs';
@@ -269,6 +269,18 @@ export function createWorkbenchServer(options = {}) {
         }
         return;
       }
+      const detailMatch = /^\/n\/([1-9][0-9]{0,15})\/([a-f0-9]{64})$/.exec(path);
+      if (detailMatch && !operatorDigest) {
+        requireMethod(request, response, 'GET');
+        const detail = workbench.notificationDetail(Number(detailMatch[1]), detailMatch[2]);
+        response.writeHead(detail ? 200 : 410, {
+          'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+          'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
+        });
+        response.end(detail ? renderNotificationDetailHtml(detail) : renderNotificationDetailHtml(null));
+        return;
+      }
       const ticketMatch = /^\/a\/([a-f0-9]{64})$/.exec(path);
       if (ticketMatch) {
         if (operatorDigest) throw new RequestError('接口不存在', 404);
@@ -289,7 +301,7 @@ export function createWorkbenchServer(options = {}) {
             return;
           }
           response.writeHead(200, htmlHeaders);
-          response.end(renderApprovalTicketHtml(record));
+          response.end(record.kind === 'question' ? renderQuestionTicketHtml(record) : renderApprovalTicketHtml(record));
           return;
         }
         const origin = request.headers.origin;
@@ -451,6 +463,11 @@ export function createWorkbenchServer(options = {}) {
       } else if (path === '/api/notifications/status') {
         requireMethod(request, response, 'GET');
         value = workbench.notificationStatus();
+      } else if (path === '/api/notifications/service') {
+        requireMethod(request, response, 'POST');
+        const input = await jsonBody(request);
+        const { enabled, url } = workbench.recordServiceNotification(input.type, input.message);
+        value = { enabled, url };
       } else if (path === '/api/notifications/test') {
         requireMethod(request, response, 'POST');
         const input = await jsonBody(request);

@@ -8,6 +8,11 @@ const ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const MAX_MESSAGES = 200;
 const MESSAGE_TTL_SEC = 12 * 3600;
 const KEEPALIVE_MS = 35_000;
+const MAX_SUBSCRIBER_BUFFER = 256 * 1024;
+
+function publicMessage({ receipt, task, terminal, ...message }) {
+  return message;
+}
 
 let tmpSeq = 0;
 
@@ -196,6 +201,7 @@ export function createPrivateNtfyServer({
   const statePath = toPath(stateFile);
   let messages = [];
   const subscribers = new Set();
+  let persistenceOk = true;
 
   if (statePath && existsSync(statePath)) {
     try {
@@ -206,18 +212,22 @@ export function createPrivateNtfyServer({
           .filter(m => m && typeof m.id === 'string' && topicSet.has(m.topic) && (!m.expires || m.expires > nowSec))
           .slice(-MAX_MESSAGES);
       }
-    } catch {}
+    } catch { persistenceOk = false; }
   }
 
-  function persist() {
-    if (!statePath) return;
-    mkdirSync(dirname(statePath), { recursive: true });
+  function persist(next) {
+    if (!statePath) return true;
     const tmp = `${statePath}.${process.pid}.${++tmpSeq}.tmp`;
     try {
-      writeFileSync(tmp, JSON.stringify({ schema: 1, messages }), { mode: 0o600 });
+      mkdirSync(dirname(statePath), { recursive: true });
+      writeFileSync(tmp, JSON.stringify({ schema: 1, messages: next }), { mode: 0o600 });
       renameSync(tmp, statePath);
+      persistenceOk = true;
+      return true;
     } catch {
       try { unlinkSync(tmp); } catch {}
+      persistenceOk = false;
+      return false;
     }
   }
 
@@ -225,7 +235,7 @@ export function createPrivateNtfyServer({
     const nowSec = Math.floor(Date.now() / 1000);
     const before = messages.length;
     messages = messages.filter(m => !m.expires || m.expires > nowSec);
-    if (messages.length !== before) persist();
+    if (messages.length !== before) persist(messages);
   }
 
   function checkAuth(url, authHeader) {
@@ -279,13 +289,23 @@ export function createPrivateNtfyServer({
   function publishMessage(input) {
     const topic = String(input.topic || '').trim();
     if (!topicSet.has(topic)) return null;
+    pruneExpired();
     const nowSec = Math.floor(Date.now() / 1000);
+    const receipt = typeof input.receipt === 'string' && /^[a-f0-9]{64}$/.test(input.receipt) ? input.receipt : null;
+    const task = typeof input.task === 'string' && /^[a-f0-9]{64}$/.test(input.task) ? input.task : null;
+    const repeat = receipt && messages.find(m => m.topic === topic && m.receipt === receipt);
+    if (repeat) return publicMessage(repeat);
+    const terminal = Boolean(task && input.terminal === true);
+    const settled = task && input.progress === true && messages.find(m => m.topic === topic && m.task === task && m.terminal);
+    if (settled) return publicMessage(settled);
     const msg = {
       id: randomId(12),
       time: nowSec,
       expires: nowSec + MESSAGE_TTL_SEC,
       event: 'message',
       topic,
+      ...(receipt ? { receipt } : {}),
+      ...(task ? { task, terminal } : {}),
       ...(input.title ? { title: String(input.title).slice(0, 256) } : {}),
       message: String(input.message ?? '').slice(0, 4096),
       priority: parsePriority(input.priority),
@@ -297,20 +317,32 @@ export function createPrivateNtfyServer({
           url: input.attach.slice(0, 1024),
           ...(typeof input.attach_type === 'string' && input.attach_type.trim() ? { type: input.attach_type.trim().slice(0, 120) } : {}),
           ...(Number.isSafeInteger(Number(input.attach_size)) && Number(input.attach_size) >= 0 ? { size: Number(input.attach_size) } : {}),
-          expires: nowSec + MESSAGE_TTL_SEC,
+          expires: Number.isSafeInteger(input.attach_expires) && input.attach_expires > 0
+            ? Math.min(input.attach_expires, nowSec + MESSAGE_TTL_SEC) : nowSec + MESSAGE_TTL_SEC,
         },
       } : {}),
     };
-    pruneExpired();
-    messages.push(msg);
-    if (messages.length > MAX_MESSAGES) messages.splice(0, messages.length - MAX_MESSAGES);
-    persist();
+    const next = [...messages, msg].slice(-MAX_MESSAGES);
+    if (!persist(next)) throw new Error('NTFY_PERSISTENCE_FAILED');
+    messages = next;
+    const notification = publicMessage(msg);
     for (const sub of [...subscribers]) {
       if (sub.topics.has(topic)) {
-        try { sub.send(msg); } catch { sub.close(); }
+        try { sub.send(notification); } catch { sub.close(); }
       }
     }
-    return msg;
+    return notification;
+  }
+
+  function publishResponse(input) {
+    try {
+      const message = publishMessage(input);
+      return message ? Response.json(message, { headers: { 'cache-control': 'no-store' } })
+        : Response.json({ code: 40301, http: 403, error: 'forbidden topic' }, { status: 403 });
+    } catch (error) {
+      if (error.message !== 'NTFY_PERSISTENCE_FAILED') throw error;
+      return Response.json({ error: 'history unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } });
+    }
   }
 
   function formatStreamLine(mode, obj) {
@@ -323,7 +355,7 @@ export function createPrivateNtfyServer({
     pruneExpired();
     const nowSec = Math.floor(Date.now() / 1000);
     const matching = messages.filter(m => topics.includes(m.topic));
-    const replay = parseSince(sinceRaw, matching, nowSec, isPoll);
+    const replay = parseSince(sinceRaw, matching, nowSec, isPoll).map(publicMessage);
     const encoder = new TextEncoder();
     const contentType = mode === 'sse'
       ? 'text/event-stream; charset=utf-8'
@@ -343,10 +375,17 @@ export function createPrivateNtfyServer({
       start(controller) {
         const enqueueObj = obj => {
           const chunk = formatStreamLine(mode, obj);
-          if (chunk) controller.enqueue(encoder.encode(chunk));
+          if (!chunk) return;
+          const bytes = encoder.encode(chunk);
+          if (controller.desiredSize < bytes.byteLength) {
+            cleanup();
+            return;
+          }
+          controller.enqueue(bytes);
         };
         enqueueObj({ id: randomId(12), time: nowSec, event: 'open', topic: topicLabel });
-        for (const m of replay) enqueueObj(m);
+        // The initial replay is bounded by the history cap; live buffering has its own ceiling.
+        for (const m of replay) controller.enqueue(encoder.encode(formatStreamLine(mode, m)));
         const timer = setInterval(() => {
           try { enqueueObj({ id: randomId(12), time: Math.floor(Date.now() / 1000), event: 'keepalive', topic: topicLabel }); }
           catch { cleanup(); }
@@ -364,7 +403,7 @@ export function createPrivateNtfyServer({
       cancel() {
         sub?.close();
       },
-    });
+    }, { highWaterMark: MAX_SUBSCRIBER_BUFFER, size: chunk => chunk.byteLength });
     return new Response(body, {
       status: 200,
       headers: {
@@ -380,7 +419,7 @@ export function createPrivateNtfyServer({
     const path = url.pathname.replace(/^\/+/, '/');
 
     if (path === '/v1/health' && request.method === 'GET') {
-      return Response.json({ healthy: true }, { headers: { 'cache-control': 'no-store' } });
+      return Response.json({ healthy: persistenceOk }, { status: persistenceOk ? 200 : 503, headers: { 'cache-control': 'no-store' } });
     }
     if (path === '/v1/account' && request.method === 'GET') {
       if (!authorizeOrLog(request.method, path, url, request.headers.get('authorization')).ok) return unauthorizedResponse();
@@ -400,9 +439,7 @@ export function createPrivateNtfyServer({
       if (!authorizeOrLog(request.method, path, url, request.headers.get('authorization')).ok) return unauthorizedResponse();
       let body;
       try { body = await request.json(); } catch { return Response.json({ error: 'invalid json' }, { status: 400 }); }
-      const published = publishMessage(body || {});
-      if (!published) return Response.json({ code: 40301, http: 403, error: 'forbidden topic' }, { status: 403 });
-      return Response.json(published, { headers: { 'cache-control': 'no-store' } });
+      return publishResponse(body || {});
     }
 
     const topicMatch = /^\/([^/]+)(?:\/(json|sse|raw|auth))?$/.exec(path);
@@ -432,8 +469,7 @@ export function createPrivateNtfyServer({
           tags: tagsHeader ? tagsHeader.split(',').map(s => s.trim()).filter(Boolean) : undefined,
         };
       }
-      const published = publishMessage(payload);
-      return Response.json(published, { headers: { 'cache-control': 'no-store' } });
+      return publishResponse(payload);
     }
 
     if (request.method === 'GET' && action === 'auth') {
@@ -492,10 +528,14 @@ export function createPrivateNtfyServer({
 
     const sendObj = obj => {
       if (socket.destroyed) return;
+      if (socket.writableLength > MAX_SUBSCRIBER_BUFFER) {
+        socket.destroy();
+        return;
+      }
       socket.write(wsTextFrame(JSON.stringify(obj)));
     };
     sendObj({ id: randomId(12), time: nowSec, event: 'open', topic: topicLabel });
-    for (const m of replay) sendObj(m);
+    for (const m of replay) sendObj(publicMessage(m));
 
     let sub;
     const timer = setInterval(() => {

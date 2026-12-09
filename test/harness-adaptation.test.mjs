@@ -572,16 +572,23 @@ test('MCP Events subscription challenge + Standard Webhooks HMAC delivery, Bark/
   assert.equal(qBark.level, 'timeSensitive');
   assert.equal(qBark.url, undefined);
   const qNtfy = received.ntfy.find(n => n.title.includes('[待回答]') && n.topic === 'my-topic');
-  assert.equal(qNtfy.click, undefined);
+  assert.match(new URL(qNtfy.click).pathname, /^\/a\/[a-f0-9]{64}$/);
   assert.equal(qNtfy.priority, 4);
   // Minimal disclosure default: notification body does NOT leak internal question text/choices
   assert.doesNotMatch(qNtfy.message, /target_env/);
 
-  // Answer cleanly via conversation control API (/api/tasks/:id/answer)
-  await api(`/tasks/${qTask.task_id}/answer`, {
-    payload: { input_id: qPending.input.input_id, answers: { target_env: ['prod'] } },
-    expected: 200,
+  // The private ntfy link answers the same pending native input without exposing it in a chat notification.
+  const qPath = new URL(qNtfy.click).pathname;
+  const qForm = await fetch(base + qPath);
+  assert.equal(qForm.status, 200);
+  assert.match(await qForm.text(), /提交回答/);
+  const qAnswer = await fetch(base + qPath, {
+    method: 'POST', headers: { Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ answers: { target_env: ['prod'] } }),
   });
+  assert.equal(qAnswer.status, 200);
+  await qAnswer.json();
+  assert.equal((await fetch(base + qPath)).status, 410);
 
   const qDone = await until(qTask.task_id, 'completed');
   assert.match(qDone.result.text, /prod/);

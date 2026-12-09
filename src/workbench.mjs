@@ -18,6 +18,7 @@ import {
   listWorkspaceFiles,
   readImageVariant,
   readWorkspaceFile,
+  redactSecrets,
   receiveRemoteFile,
   resolveAuthorizedFile,
 } from './file-exchange.mjs';
@@ -198,13 +199,86 @@ export class Workbench {
   }
 
   deliverStartupNotifications() {
+    this.pushNotifier.startNtfyRecovery({
+      current: entry => this.#pushIsCurrent(entry),
+      details: event => this.#mobileNtfyLink(event),
+      stateChanged: type => {
+        const summary = type === 'service.degraded' ? 'ntfy 连续未确认投递，重要通知将有限补投。'
+          : 'ntfy 已再次确认接收。请查看通知详情或原对话核对最新状态。';
+        const service = this.recordServiceNotification(type, summary);
+        if (service.enabled) void this.pushNotifier.dispatch(service.event, { skipNtfy: type === 'service.degraded' }).catch(() => {});
+      },
+    });
     const events = this.#startupNotifications;
     this.#startupNotifications = undefined;
     for (const event of events?.values() ?? []) {
-      if (!this.pushNotifier.hasDeliveredDirect(event)) {
+      const job = this.data.jobs.find(j => j.id === event.task_id);
+      if (this.#notificationConfigFor(job).enabled_events.includes(event.type) && !this.pushNotifier.hasDeliveredDirect(event)) {
         void this.pushNotifier.dispatch(event).catch(() => {});
       }
     }
+  }
+
+  #pushIsCurrent(entry) {
+    if (entry.type === 'notification.test') return true;
+    if (!entry.task_id || entry.type.startsWith('quota.')) return this.#notificationConfigFor().enabled_events.includes(entry.type);
+    const job = this.data.jobs.find(j => j.id === entry.task_id);
+    if (!job || !this.#storedProjectAllowed(this.#jobProjectId(job))) return false;
+    if (!this.#notificationConfigFor(job).enabled_events.includes(entry.type)) return false;
+    if (entry.type === 'task.approval_required' || entry.type === 'task.question_required') {
+      const queues = entry.type === 'task.approval_required' ? this.#approvals : this.#questions;
+      const input = queues.get(job.id)?.[0];
+      return Boolean(input && input.view.input_id === entry.input_id && !input.expired() && !job.cancelPending);
+    }
+    if (entry.type === 'task.queued') return job.status === 'queued';
+    if (entry.type === 'task.progress' || entry.type === 'task.started') return job.status === 'running';
+    return true;
+  }
+
+  #mobileNtfyLink(event) {
+    if (!this.publicBaseUrl || this.strictOperator) return null;
+    if (event.type === 'task.question_required') {
+      const pending = this.#questions.get(event.task_id)?.[0];
+      const view = pending?.view;
+      if (view?.input_id === event.input?.input_id && view?.category === 'user_input'
+        && view.questions?.length && view.questions.every(q => !q.is_secret)) {
+        return this.publicBaseUrl + '/a/' + this.tickets.issue(view);
+      }
+      return null;
+    }
+    if (event.type === 'task.approval_required') return null;
+    const job = this.data.jobs.find(j => j.id === event.task_id);
+    if ((event.type !== 'notification.test' && !this.#notificationConfigFor(job).detail_enabled) || !Number.isSafeInteger(event.event_id)) return null;
+    const proof = this.notifications.detailProof(event.event_id);
+    return proof ? this.publicBaseUrl + '/n/' + event.event_id + '/' + proof : null;
+  }
+
+  recordServiceNotification(type, message) {
+    if (!['service.maintenance', 'service.recovered', 'service.degraded'].includes(type)) throw new RequestError('无效服务事件');
+    const event = this.notifications.record({
+      type, agent: 'workbench', summary: String(message || '').slice(0, 480),
+      dedupe_key: 'service:' + randomUUID(),
+    });
+    this.globalEvents.emit('event', event);
+    return { event, enabled: this.#notificationConfigFor().enabled_events.includes(type), url: this.#mobileNtfyLink(event) };
+  }
+
+  notificationDetail(eventId, proof) {
+    if (this.strictOperator) return null;
+    const event = this.notifications.detail(eventId, proof);
+    if (!event || ['task.approval_required', 'task.question_required'].includes(event.type)) return null;
+    const job = this.data.jobs.find(j => j.id === event.task_id);
+    if (event.type !== 'notification.test' && !this.#notificationConfigFor(job).detail_enabled) return null;
+    if (!job) return event.task_id && !event.quota ? null : { event, task: null };
+    if (!this.#storedProjectAllowed(this.#jobProjectId(job))) return null;
+    const task = this.describeTask(job, 0);
+    const session = this.data.sessions.find(item => item.id === job.sessionId);
+    task.model ??= session?.model ?? null;
+    return {
+      event, task,
+      result: redactSecrets(extractFinalConclusion(job.answer || '', 6000)),
+      activities: (job.events || []).slice(-8).map(({ at, summary }) => ({ at, summary })),
+    };
   }
 
   #scheduleQuotaResetWakeup() {
@@ -343,7 +417,7 @@ export class Workbench {
       changed_files_count: payload.changed_files_count ?? 0,
     });
     this.globalEvents.emit('event', entry);
-    if (cfg.progress_enabled && cfg.enabled_events.includes('task.progress')) {
+    if ((cfg.progress_enabled || payload.progress_kind === 'silence_warning') && cfg.enabled_events.includes('task.progress')) {
       void this.pushNotifier.dispatch(entry).catch(() => {});
     }
   }
@@ -391,9 +465,17 @@ export class Workbench {
     };
   }
 
+  #queuedNotices = new Map();
+
+  #clearQueuedNotice(id) {
+    clearTimeout(this.#queuedNotices.get(id));
+    this.#queuedNotices.delete(id);
+  }
+
   #emitGlobal(job, stage, summary, input) {
     const type = stage === 'input_required'
       ? (input?.type === 'question' ? 'task.question_required' : 'task.approval_required')
+      : stage === 'queued_notice' ? 'task.queued'
       : stage === 'started' ? 'task.started'
       : stage === 'completed' ? 'task.completed'
       : stage === 'cancelled' ? 'task.cancelled'
@@ -401,7 +483,8 @@ export class Workbench {
       : null;
     if (!type) return;
     const cfg = this.#notificationConfigFor(job);
-    if (type === 'task.started' && !cfg.enabled_events.includes(type)) return;
+    if (stage === 'started' || terminalStatuses.has(taskStatus(job))) this.#clearQueuedNotice(job.id);
+    if (['task.started', 'task.queued'].includes(type) && !cfg.enabled_events.includes(type)) return;
     const readable = this.#readableContext(job);
     const terminal = terminalStatuses.has(taskStatus(job));
     // Only permission approvals issue interactive /a/ quick-approve tickets; questions, progress, and results stay in chat.
@@ -455,21 +538,15 @@ export class Workbench {
   }
 
   async sendTestNotification({ message } = {}) {
-    const testEvent = {
-      event_id: 'test_' + Date.now(),
-      type: 'task.completed',
+    const testEvent = this.notifications.record({
+      dedupe_key: 'notification-test:' + randomUUID(),
+      type: 'notification.test',
       at: Date.now(),
-      task_id: 'test',
-      session_id: 'test',
-      project_id: 'local',
       project_name: 'ArvoBridge',
       task_title: '通知通路连通性测试',
       agent: 'workbench',
-      status: 'completed',
-      stage: 'completed',
-      summary: message || 'Workbench 推送测试通知',
-      result_preview: message || '如果你在手机上看到这条推送，说明主动通知通道已打通。',
-    };
+      summary: String(message || '请在手机查看推送并打开测试详情。').slice(0, 220),
+    });
     return this.pushNotifier.sendTest(testEvent);
   }
 
@@ -1455,6 +1532,7 @@ export class Workbench {
             filename: ticket.filename,
             attachType: ticket.mime_type.split(';')[0].trim(),
             attachSize: ticket.bytes,
+            attachExpires: Math.floor(ticket.expires_at / 1000),
             tags: [ticket.mime_type.startsWith('image/') ? 'frame_photo' : 'page_facing_up'],
           });
         }
@@ -1860,15 +1938,19 @@ export class Workbench {
       const finish = (decision, outcome = decision) => {
         const index = queue.indexOf(entry);
         if (index < 0) return false;
+        const audit = { input_id: view.input_id, category: view.category, decision: outcome,
+          actor: decision ? 'local-operator' : 'system', at: Date.now() };
+        (job.approvalAudit ??= []).push(audit);
+        if (decision) {
+          try { this.store.save(); }
+          catch { job.approvalAudit.pop(); return false; }
+        }
         clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
         this.tickets.revokeByInputId(view.input_id);
         this.notifications.resolveInput(view.input_id, { outcome: outcome || (decision ? 'approved' : 'ended') });
         queue.splice(index, 1);
         if (!queue.length) this.#approvals.delete(job.id);
-        const audit = { input_id: view.input_id, category: view.category, decision: outcome,
-          actor: decision ? 'local-operator' : 'system', at: Date.now() };
-        (job.approvalAudit ??= []).push(audit);
         try {
           if (index === 0 && !this.#closing && !job.cancelPending && job.status === 'input_required') {
             if (queue.length) this.#record(job, 'input_required', '等待人工审批', approvalStatus(queue[0].view, { includeDetail: !this.strictOperator }));
@@ -1879,10 +1961,8 @@ export class Workbench {
             }
           } else this.store.save();
         } catch (error) {
-          audit.decision = 'storage_error';
-          console.error('Failed to save approval audit:', error.code || 'WRITE_FAILED');
-          resolve(null);
-          return false;
+          console.error('Failed to persist post-approval task state:', error.code || 'WRITE_FAILED');
+          if (!decision) audit.decision = 'storage_error';
         }
         resolve(decision);
         return true;
@@ -1915,7 +1995,7 @@ export class Workbench {
       const readable = this.#readableContext(job);
       const view = { ...preview, ...readable, input_id: randomUUID(), type: 'question', task_id: job.id, session_id: job.sessionId,
         project_id: job.projectId, agent: job.agentId, created_at, expires_at };
-      // Agent questions alert proactively via ntfy, while discussion and answering stay in the AI conversation.
+      // Only the current, supported question may be answered through a short-lived mobile ticket.
       const expired = () => Date.now() >= expires_at || performance.now() >= deadline;
       const finish = (reply, outcome = reply ? 'answered' : 'cancelled') => {
         const index = queue.indexOf(entry);
@@ -1995,7 +2075,8 @@ export class Workbench {
     if (this.strictOperator) return null;
     const record = this.tickets.get(token);
     if (!record) return null;
-    const active = this.#approvals.get(record.task_id)?.[0];
+    const queue = record.kind === 'question' ? this.#questions : this.#approvals;
+    const active = queue.get(record.task_id)?.[0];
     if (!active || active.view.input_id !== record.input_id || active.expired()) {
       this.tickets.revokeByToken(token);
       return null;
@@ -2005,8 +2086,25 @@ export class Workbench {
 
   async resolveApprovalTicket(token, payload) {
     if (this.strictOperator) throw new RequestError('接口不存在', 404);
-    const record = this.tickets.consume(token);
+    const record = this.getApprovalTicket(token);
     if (!record) throw new RequestError('该审批链接已失效或已使用', 409, 'INPUT_EXPIRED');
+    if (record.kind === 'question') {
+      const submitted = payload?.answers;
+      if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) throw new RequestError('需要回答问题');
+      const answers = Object.create(null);
+      const questions = record.view.questions;
+      for (const q of questions) {
+        const value = submitted[q.id];
+        const values = Array.isArray(value) ? value : [value];
+        const options = q.options?.map(o => o.label) ?? [];
+        if (!values.length || values.length > (q.multi_select ? options.length || 20 : 1)
+          || values.some(v => typeof v !== 'string' || !v.trim() || v.length > 4000
+            || (options.length && !q.is_other && !options.includes(v)))) throw new RequestError('请填写有效选项或答案');
+        answers[q.id] = values;
+      }
+      this.answer(record.task_id, record.input_id, { answers });
+      return { decision: 'answered', task_id: record.task_id };
+    }
     const decision = typeof payload === 'string' ? payload : payload?.decision;
     if (!decision) throw new RequestError('需要 decision 参数');
     this.approve(record.task_id, record.session_id, record.input_id, decision, { allowExpanded: true });
@@ -2602,6 +2700,12 @@ export class Workbench {
       session.title = title;
       if (handoffMeta?.autoClean) cleanupHandoffFile(handoffMeta.fullPath, project.cwd);
       throw error;
+    }
+    if (this.#notificationConfigFor(job).enabled_events.includes('task.queued')) {
+      this.#queuedNotices.set(job.id, setTimeout(() => {
+        this.#clearQueuedNotice(job.id);
+        if (!this.#closing && job.status === 'queued') this.#emitGlobal(job, 'queued_notice', queueReason);
+      }, 6000).unref());
     }
     if (isBusy && effectiveDelivery === 'interrupt') {
       void this.cancel(activeJob.id).catch(() => {});
@@ -3219,6 +3323,7 @@ export class Workbench {
     let errorMessage;
     try {
       if (this.#closing || job.status === 'cancelled') { status = 'cancelled'; return; }
+      this.#clearQueuedNotice(job.id);
       job.status = 'starting';
       this.#record(job, 'connecting', '正在建立 Agent 会话');
       ({ messages } = await this.open(session.id));
@@ -3338,7 +3443,7 @@ export class Workbench {
           progressTracker.recordHeartbeat(evt);
         },
       });
-      reply.text = result.answer;
+      reply.text = result.answer || reply.text;
       if (result.web) job.web = { ...job.web, ...result.web };
       if (result.artifacts) job.webArtifacts = result.artifacts;
       if (result.usage) {
@@ -3520,6 +3625,7 @@ export class Workbench {
   }
 
   async close() {
+    for (const id of this.#queuedNotices.keys()) this.#clearQueuedNotice(id);
     this.#closing = true;
     if (this.#warmupTimer) { clearTimeout(this.#warmupTimer); this.#warmupTimer = undefined; }
     if (this.#quotaResetTimer) { clearTimeout(this.#quotaResetTimer); this.#quotaResetTimer = undefined; }

@@ -699,10 +699,10 @@ export const tools = {
       resource_scope: z.union([z.string().min(1).max(256), z.null()]).optional(),
       agy_app_data_dir: z.union([z.enum(['antigravity', 'antigravity-cli']), z.null()]).optional(),
       notifications: z.union([
-        z.enum(['default', 'normal', 'completed_and_errors', 'results_only', 'no_progress', 'minimal', 'urgent', 'silent', 'off']),
+        z.enum(['default', 'normal', 'recommended', 'completed_and_errors', 'results_only', 'no_progress', 'minimal', 'urgent', 'silent', 'off']),
         z.record(z.string(), z.unknown()),
         z.null(),
-      ]).optional().describe('通知偏好：预设名（default/completed_and_errors/no_progress/minimal/silent）、详细对象（如 {progress_interval_min:15}）或 null 恢复默认。'),
+      ]).optional().describe('通知偏好：recommended/completed_and_errors/minimal/silent，或 {enabled_events, progress_mode: periodic/event/hybrid/off, progress_interval_min, silence_enabled, detail_enabled}。null 恢复默认。'),
       todo_action: z.enum(['list', 'upsert', 'delete']).optional(),
       todo_id: z.string().regex(/^[A-Za-z0-9_-]{3,40}$/).optional(),
       todo_status: z.enum(['to_discuss', 'confirmed', 'in_progress', 'verifying', 'done', 'deferred']).optional(),
@@ -803,7 +803,7 @@ export const tools = {
     },
   },
   workbench_notifications: {
-    description: '查看(list)、详情(detail)、确认已读(ack)、推送与订阅状态(status)或测试推送(test_push)。',
+    description: '查看(list)、详情(detail)、确认已读(ack)、推送与订阅状态(status)或发送不启动 Agent 的明确标记测试通知(test_push)。',
     inputSchema: z.strictObject({
       action: z.enum(['list', 'detail', 'ack', 'status', 'test_push']).default('list'),
       consumer: z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/).default('dot'),

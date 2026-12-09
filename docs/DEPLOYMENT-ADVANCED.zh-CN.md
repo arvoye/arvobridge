@@ -129,3 +129,10 @@ curl -i -X POST https://your-assigned-name.ngrok-free.app/mcp/workbench-bridge
 ### 可选 Python 文档提取器
 
 纯文本读取和原件传输由 Node.js 处理。XLSX 和 PPTX 提取使用 Python 3 标准库。提取 PDF、DOCX 或缩放大图时，可运行 `python -m pip install pypdf python-docx pillow`。如需指定环境，将 `WORKBENCH_PYTHON` 指向其中的 Python 可执行文件。
+<a id="notification-recovery"></a>
+
+## 通知补收与保留
+
+v0.5.1 开发版最多保留 64 条待投递的重要 ntfy 通知，最长 12 小时，受操作实际期限与有限重试次数约束。内置接收端最多保留 200 条消息，最长 12 小时。私有内置接收端支持稳定回执键，外部 ntfy 可能忽略该字段。仅在可信私有频道中打开链接，离线补收使用上一次收到的消息 ID。只读详情复用现有有界通知记录。已处理或过期的审批和提问无法通过旧链接继续。
+
+排查时分别查看发送状态、接收端 /v1/health、手机订阅与 VPN 路径，以及锁屏结果。HTTP 回执确认服务器接收。持续故障记入本机通知并可由其他已配置频道提醒；私有频道重新确认接收后可报告恢复。无需额外监控进程或模型请求。

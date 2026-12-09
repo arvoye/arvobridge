@@ -141,6 +141,7 @@ export async function startFullStack(env = process.env) {
     if (enableNtfy && !pushEnv.WORKBENCH_NTFY_URL && gateway.ntfyUrl) {
       pushEnv.WORKBENCH_NTFY_URL = gateway.ntfyUrl;
       pushEnv.WORKBENCH_NTFY_TOKEN_FILE = gateway.ntfyTokenFile;
+    pushEnv.WORKBENCH_NTFY_REQUIRE_RECEIPT = '1';
       delete pushEnv.WORKBENCH_NTFY_TOKEN;
     }
     workbench.workbench.deliverStartupNotifications();

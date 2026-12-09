@@ -70,7 +70,7 @@ export function createWorkbenchBridge(request = createWorkbenchClient(), {
 
   const mcpHandler = createMcpHandler(() => {
     const server = new McpServer(
-      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.5.0' },
+      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.5.1' },
       { instructions: WORKBENCH_BRIDGE_INSTRUCTIONS },
     );
     server.registerResource(

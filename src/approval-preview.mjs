@@ -166,6 +166,7 @@ export function codexQuestionPreview(method, params, cwd) {
     question: approvalText(q?.question, 2000),
     is_other: Boolean(q?.isOther),
     is_secret: Boolean(q?.isSecret),
+    multi_select: q?.multiSelect === true || q?.multiple === true,
     options: Array.isArray(q?.options) ? q.options.slice(0, 20).map(opt => ({
       label: approvalText(opt?.label, 200),
       description: approvalText(opt?.description, 1000),

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 export const ALL_PUSH_EVENT_TYPES = [
+  'task.queued',
   'task.started',
   'task.approval_required',
   'task.question_required',
@@ -12,9 +13,14 @@ export const ALL_PUSH_EVENT_TYPES = [
   'quota.low',
   'quota.recovered',
   'cache.anomaly',
+  'service.maintenance',
+  'service.recovered',
+  'service.degraded',
 ];
 
 export const DEFAULT_ENABLED_PUSH_EVENTS = [
+  'task.queued',
+  'task.started',
   'task.approval_required',
   'task.question_required',
   'task.progress',
@@ -24,13 +30,19 @@ export const DEFAULT_ENABLED_PUSH_EVENTS = [
   'quota.low',
   'quota.recovered',
   'cache.anomaly',
+  'service.maintenance',
+  'service.recovered',
+  'service.degraded',
 ];
 
 export const DEFAULT_NOTIFICATION_CONFIG = {
   progress_enabled: true,
+  progress_mode: 'hybrid',
+  silence_enabled: true,
+  detail_enabled: true,
   progress_only_on_change: true,
   progress_tiers: [{ until_min: null, interval_min: 5 }],
-  min_milestone_gap_sec: 300,
+  min_milestone_gap_sec: 30,
   silence_threshold_min: 10,
   tool_silence_threshold_min: 15,
   enabled_events: [...DEFAULT_ENABLED_PUSH_EVENTS],
@@ -74,6 +86,9 @@ function normalizeTiers(rawTiers, scheduleMinutes) {
 export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CONFIG) {
   const merged = {
     progress_enabled: base?.progress_enabled ?? DEFAULT_NOTIFICATION_CONFIG.progress_enabled,
+    progress_mode: base?.progress_mode ?? (base?.progress_enabled === false ? 'off' : 'hybrid'),
+    silence_enabled: base?.silence_enabled ?? base?.progress_enabled ?? true,
+    detail_enabled: base?.detail_enabled ?? true,
     progress_only_on_change: base?.progress_only_on_change ?? DEFAULT_NOTIFICATION_CONFIG.progress_only_on_change,
     progress_tiers: Array.isArray(base?.progress_tiers) ? base.progress_tiers.map(t => ({ ...t })) : DEFAULT_NOTIFICATION_CONFIG.progress_tiers.map(t => ({ ...t })),
     min_milestone_gap_sec: base?.min_milestone_gap_sec ?? DEFAULT_NOTIFICATION_CONFIG.min_milestone_gap_sec,
@@ -87,7 +102,7 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
   if (raw === undefined || raw === null) return merged;
   if (typeof raw === 'string') {
     const mode = raw.trim().toLowerCase();
-    if (mode === 'default' || mode === 'normal') {
+    if (mode === 'default' || mode === 'normal' || mode === 'recommended') {
       return {
         ...DEFAULT_NOTIFICATION_CONFIG,
         progress_tiers: DEFAULT_NOTIFICATION_CONFIG.progress_tiers.map(t => ({ ...t })),
@@ -95,12 +110,14 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
       };
     }
     if (mode === 'silent' || mode === 'none' || mode === 'off') {
-      return { ...merged, progress_enabled: false, enabled_events: [] };
+      return { ...merged, progress_enabled: false, progress_mode: 'off', silence_enabled: false, enabled_events: [] };
     }
     if (mode === 'minimal' || mode === 'urgent') {
       return {
         ...merged,
         progress_enabled: false,
+        progress_mode: 'off',
+        silence_enabled: false,
         enabled_events: ['task.approval_required', 'task.question_required', 'task.failed', 'task.blocked', 'quota.low', 'cache.anomaly'],
       };
     }
@@ -108,6 +125,8 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
       return {
         ...merged,
         progress_enabled: false,
+        progress_mode: 'off',
+        silence_enabled: false,
         enabled_events: DEFAULT_ENABLED_PUSH_EVENTS.filter(e => e !== 'task.progress'),
       };
     }
@@ -115,6 +134,13 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
   }
   if (typeof raw !== 'object' || Array.isArray(raw)) return merged;
 
+  if (['periodic', 'event', 'hybrid', 'off'].includes(raw.progress_mode)) {
+    merged.progress_mode = raw.progress_mode;
+    merged.progress_enabled = raw.progress_mode !== 'off';
+  }
+  if (typeof raw.detail_enabled === 'boolean') merged.detail_enabled = raw.detail_enabled;
+  if (typeof raw.silence_enabled === 'boolean') merged.silence_enabled = raw.silence_enabled;
+  else if (raw.progress_enabled === false || raw.progress === false) merged.silence_enabled = false;
   if (typeof raw.progress_enabled === 'boolean') merged.progress_enabled = raw.progress_enabled;
   else if (typeof raw.progress === 'boolean') merged.progress_enabled = raw.progress;
   if (typeof raw.progress_only_on_change === 'boolean') merged.progress_only_on_change = raw.progress_only_on_change;
@@ -123,7 +149,7 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
     merged.progress_enabled = false;
   } else if (Number.isFinite(Number(raw.progress_interval_min)) && Number(raw.progress_interval_min) > 0) {
     const interval = clampNumber(raw.progress_interval_min, 1, 180, 5);
-    merged.progress_enabled = true;
+    if (raw.progress_mode === undefined) merged.progress_enabled = true;
     merged.progress_tiers = [{ until_min: null, interval_min: interval }];
     if (!merged.enabled_events.includes('task.progress')) merged.enabled_events.push('task.progress');
   }
@@ -150,7 +176,9 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
     const valid = new Set(ALL_PUSH_EVENT_TYPES);
     merged.enabled_events = [...new Set((raw.enabled_events ?? raw.events).map(s => String(s).trim()).filter(s => valid.has(s)))];
   }
-  if (merged.progress_enabled && !merged.enabled_events.includes('task.progress') && raw.progress === true) {
+  if (merged.progress_enabled && merged.progress_mode === 'off') merged.progress_mode = 'hybrid';
+  if (!merged.progress_enabled) merged.progress_mode = 'off';
+  if (merged.progress_enabled && !merged.enabled_events.includes('task.progress') && (raw.progress === true || (raw.progress_mode && !raw.enabled_events))) {
     merged.enabled_events.push('task.progress');
   }
   return merged;
@@ -215,7 +243,9 @@ export function extractStageUpdate(answerText) {
     .map(p => p.replace(/^\s*(?:[#>*\-]+\s*)/gm, '').replace(/`+/g, '').replace(/\*\*+/g, '').replace(/\s+/g, ' ').trim())
     .filter(p => p.length >= 10 && !/^\{[\s\S]*\}$/.test(p));
   if (!paragraphs.length) return { stage_summary: null, next_step: null };
-  const latest = paragraphs.at(-1);
+  const latest = [...paragraphs].reverse().find(p => !/^(?:计划[：:]|接下来[：:]|下一步[：:]|我会先|我将|我先|I(?:'ll| will)\b|Plan[：:]|Next steps?[：:])/i.test(p)
+    || /(?:已完成|已验证|已修复|\bcompleted\b|\bverified\b|\bfixed\b)/i.test(p));
+  if (!latest) return { stage_summary: null, next_step: null };
   // Streaming replies can append several stages to a single paragraph.
   const tail = latest.slice(-179);
   const firstSentenceEnd = tail.search(/[。！？!?]|\.\s/);
@@ -388,6 +418,7 @@ export class TaskProgressTracker {
   #lastPushHash = '';
   #lastEmittedStageText = '';
   #pushCount = 0;
+  #silenceSent = false;
   #runtime;
 
   constructor(job, config, onEmit, { now = Date.now } = {}) {
@@ -419,7 +450,7 @@ export class TaskProgressTracker {
   }
 
   get enabled() {
-    return Boolean(this.#config.progress_enabled && this.#config.enabled_events.includes('task.progress'));
+    return Boolean((this.#config.progress_enabled || this.#config.silence_enabled) && this.#config.enabled_events.includes('task.progress'));
   }
 
   get snapshot() {
@@ -484,6 +515,7 @@ export class TaskProgressTracker {
     this.#paused = false;
     const now = this.#now();
     this.#runtime.lastActivityAt = now;
+    this.#silenceSent = false;
     const elapsed = Math.max(0, now - this.#runtime.startedAt);
     this.#nextFallbackAt = Math.max(this.#nextFallbackAt, now + progressIntervalMs(elapsed, this.#config));
     this.#syncJobSnapshot();
@@ -511,6 +543,7 @@ export class TaskProgressTracker {
   recordHeartbeat(evt) {
     if (this.#stopped || !evt) return;
     const at = Number.isFinite(evt.at) ? evt.at : this.#now();
+    if (at > this.#runtime.lastActivityAt) this.#silenceSent = false;
     this.#runtime.lastActivityAt = Math.max(this.#runtime.lastActivityAt, at);
     if (evt.kind === 'web_status' && evt.web) {
       this.#runtime.web = evt.web;
@@ -539,6 +572,7 @@ export class TaskProgressTracker {
     if (this.#stopped) return;
     this.#runtime.lastActivityAt = Math.max(this.#runtime.lastActivityAt, at);
     this.#runtime.lastVisibleTextAt = at;
+    this.#silenceSent = false;
     const { stage_summary, next_step } = extractStageUpdate(fullText);
     if (stage_summary) this.#runtime.latestStageText = stage_summary;
     if (stage_summary) this.#runtime.latestNextStep = next_step;
@@ -550,12 +584,13 @@ export class TaskProgressTracker {
     if (this.#stopped || this.#paused || !this.enabled) return;
     if (this.#job.status !== 'running') return;
     const elapsed = Math.max(0, now - this.#runtime.startedAt);
-    if (elapsed < this.#firstProgressMs()) return;
+    if (!this.#config.progress_enabled || this.#config.progress_mode === 'periodic') return;
+    if (this.#usesMsTiers() && elapsed < this.#firstProgressMs()) return;
     if (this.#lastPushAt && (now - this.#lastPushAt) < this.#minMilestoneGapMs()) return;
     if (!this.#runtime.latestStageText) return;
     // Only emit a milestone when the stage text itself genuinely changed (file count churn must not repeat an old intro).
     if (this.#lastEmittedStageText && this.#runtime.latestStageText === this.#lastEmittedStageText) return;
-    const hash = contentHash([this.#runtime.latestStageText, (this.#job.changedFiles || []).length]);
+    const hash = contentHash([this.#runtime.latestStageText, (this.#job.changedFiles || []).length, this.#runtime.latestToolSummary || '']);
     if (hash === this.#lastPushHash) return;
     this.#emitProgress('milestone', now, hash);
   }
@@ -572,8 +607,22 @@ export class TaskProgressTracker {
       return;
     }
     const liveness = classifyTaskLiveness(this.#runtime, this.#job.status, now, this.#config);
-    const kind = liveness.state === 'prolonged_silence' ? 'silence_warning' : 'heartbeat';
-    const hash = contentHash([this.#runtime.latestStageText || '', (this.#job.changedFiles || []).length]);
+    const silent = liveness.state === 'prolonged_silence';
+    const kind = silent ? 'silence_warning' : 'heartbeat';
+    if (silent ? (!this.#config.silence_enabled || this.#silenceSent)
+      : (!this.#config.progress_enabled || this.#config.progress_mode === 'event')) {
+      this.#nextFallbackAt = now + progressIntervalMs(now - this.#runtime.startedAt, this.#config);
+      this.#arm();
+      return;
+    }
+    if (silent) this.#silenceSent = true;
+    if (!silent && this.#config.progress_only_on_change && !this.#runtime.latestStageText
+      && !this.#runtime.latestToolSummary && !(this.#job.changedFiles || []).length) {
+      this.#nextFallbackAt = now + progressIntervalMs(now - this.#runtime.startedAt, this.#config);
+      this.#arm();
+      return;
+    }
+    const hash = contentHash([this.#runtime.latestStageText || '', (this.#job.changedFiles || []).length, this.#runtime.latestToolSummary || '']);
     if (kind !== 'silence_warning' && this.#config.progress_only_on_change && this.#pushCount > 0 && this.#lastPushHash && hash === this.#lastPushHash) {
       const elapsed = Math.max(0, now - this.#runtime.startedAt);
       this.#nextFallbackAt = now + progressIntervalMs(elapsed, this.#config);

@@ -259,7 +259,18 @@ async function restartWhenIdle({ detached = false, timeoutSec = 1800, settleMs =
   if (!details?.pid || !details?.url) return { restarted: false, reason: 'NO_MANAGED_INSTANCE' };
   const baseUrl = details.url;
   const oldPid = details.pid;
-  const notify = (title, message, urgent = false) => publishMaintenanceNtfy(title, message, urgent);
+  const notify = async (title, message, urgent = false, address = baseUrl, type = 'service.maintenance') => {
+    const tokenPath = join(stateDir, 'api-token');
+    const detail = await (async () => {
+      const token = readFileSync(tokenPath, 'utf8').trim();
+      const response = await fetch(address + '/api/notifications/service', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type, message }), signal: AbortSignal.timeout(1500),
+      });
+      return response.ok ? response.json() : null;
+    })().catch(() => null);
+    return publishMaintenanceNtfy(title, message, urgent, process.env, detail?.url);
+  };
   logLine(`waiting for idle on ${baseUrl} (oldPid=${oldPid}, timeoutSec=${timeoutSec})`);
   const deadline = Date.now() + timeoutSec * 1000;
   let idleSince = 0;
@@ -298,7 +309,7 @@ async function restartWhenIdle({ detached = false, timeoutSec = 1800, settleMs =
           if (!receipt.health_ok || !receipt.pid_changed) throw new Error('新实例未通过健康、会话和通知状态验证。');
           try {
             receipt.recovery_ntfy_id = await notify('ArvoBridge 已恢复',
-              `新实例 PID ${started.pid} 健康，会话与通知状态接口已通过验证，MCP 调度可以继续使用。`);
+              `新实例 PID ${started.pid} 健康，会话与通知状态接口已通过验证，MCP 调度可以继续使用。`, false, started.url, 'service.recovered');
           } catch (error) {
             receipt.recovery_notification_error = error.message;
           }

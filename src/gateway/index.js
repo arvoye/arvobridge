@@ -13,6 +13,7 @@ import { createWorkbenchTicketProxy } from './ticket-proxy.js';
 const DEFAULT_HOST = '127.0.0.1';
 const HOST_ENTRY_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::([1-9]\d{0,4}))?$/i;
 const TICKET_PATH_RE = /^\/a\/([a-f0-9]{64})$/;
+const DETAIL_TICKET_PATH_RE = /^\/n\/[1-9][0-9]{0,15}\/[a-f0-9]{64}$/;
 const FILE_TICKET_PATH_RE = /^\/f\/([a-f0-9]{64})(?:\/[^/]{1,200})?$/;
 const TOKEN_RE = /^[A-Za-z0-9._~-]{24,256}$/;
 
@@ -235,7 +236,7 @@ export async function startStandaloneGateway({
     }
 
     // 3. Mobile one-time interaction (/a/<64hex>) & ephemeral file download/upload (/f/<64hex>) binary-safe proxy
-    if (ticketProxy && (TICKET_PATH_RE.test(pathname) || FILE_TICKET_PATH_RE.test(pathname))) {
+    if (ticketProxy && (TICKET_PATH_RE.test(pathname) || FILE_TICKET_PATH_RE.test(pathname) || DETAIL_TICKET_PATH_RE.test(pathname))) {
       void handleRawTicket(req, res);
       return;
     }
@@ -287,19 +288,23 @@ export async function startStandaloneGateway({
     if (existsSync(markerFile)) {
       try {
         const marker = JSON.parse(readFileSync(markerFile, 'utf8'));
-        unlinkSync(markerFile);
         const age = Date.now() - Number(marker?.requestedAt || 0);
         if (age >= 0 && age <= 10 * 60 * 1000) {
-          ntfy.publishMessage({
-            topic: ntfyTopic,
-            title: 'ArvoBridge 网关已恢复',
-            message: '边缘网关已完成重启并恢复监听。若遇到 MCP 调用失败或工具定义有变化，请在客户端刷新 MCP 插件连接。',
-            tags: ['white_check_mark'],
-          });
-          recoveryNotified = true;
+          const message = '边缘网关已完成重启并恢复监听。若遇到 MCP 调用失败或工具定义有变化，请在客户端刷新 MCP 插件连接。';
+          const detail = await upstreamClient('/api/notifications/service', {
+            method: 'POST', body: { type: 'service.recovered', message }, timeout: 1000,
+          }).catch(() => null);
+          if (detail?.enabled !== false) {
+            ntfy.publishMessage({
+              topic: ntfyTopic, title: 'ArvoBridge 网关已恢复', message,
+              click: detail?.url, tags: ['white_check_mark'],
+            });
+            recoveryNotified = true;
+          }
         }
-      } catch {
-        try { unlinkSync(markerFile); } catch {}
+        unlinkSync(markerFile);
+      } catch (error) {
+        if (error.message !== 'NTFY_PERSISTENCE_FAILED') { try { unlinkSync(markerFile); } catch {} }
       }
     }
   }

@@ -78,7 +78,7 @@ async function main() {
     const init = parseRpc(await postMcp('initialize', {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: 'workbench-smoke', version: '0.5.0' },
+      clientInfo: { name: 'workbench-smoke', version: '0.5.1' },
     }), 'initialize');
     if (typeof init?.instructions !== 'string' || !init.instructions.includes('ArvoBridge')) {
       throw new Error('initialize did not return expected server instructions');

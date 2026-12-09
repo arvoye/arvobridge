@@ -44,9 +44,9 @@ test('progress fallback stays at five minutes and supports presets, agent overri
 
   assert.deepEqual(normalizeNotificationConfig('silent').enabled_events, []);
   assert.equal(normalizeNotificationConfig('minimal').progress_enabled, false);
-  assert.ok(!DEFAULT_NOTIFICATION_CONFIG.enabled_events.includes('task.started'));
+  assert.ok(DEFAULT_NOTIFICATION_CONFIG.enabled_events.includes('task.started'));
   assert.deepEqual(normalizeNotificationConfig({ enabled_events: ['task.queued', 'task.started', 'task.started'] }).enabled_events,
-    ['task.started']);
+    ['task.queued', 'task.started']);
 });
 
 test('cleanReadableTitle and extractStageUpdate extract real readable stages without fabricating percentages', () => {
@@ -78,7 +78,8 @@ test('mobile notification text prioritizes the newest stage, final result and fa
   const failed = formatPushMessage({
     type: 'task.blocked', result_preview: intro, error: '连接中断，需核对原会话。',
   }, { disclosure: 'detailed' });
-  assert.equal(failed.body, '连接中断，需核对原会话。');
+  assert.match(failed.body, /^连接中断，需核对原会话。/);
+  assert.match(failed.body, /部分成果/);
 });
 
 test('liveness classification distinguishes tool_running, thinking, active, waiting_input, disconnected and prolonged_silence without false stuck alarms', () => {
@@ -119,7 +120,8 @@ test('TaskProgressTracker resets fallback on milestone, defers on user read, pau
     tool_silence_threshold_ms: 900,
   }, payload => emitted.push({ at: Date.now(), ...payload }));
 
-  // First fallback fires around 140ms
+  // First fallback reports observed tool work around 140ms.
+  tracker.recordHeartbeat({ kind: 'tool_activity', summary: 'fixture command' });
   await wait(190);
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0].progress_kind, 'heartbeat');
@@ -232,13 +234,9 @@ test('PushNotifier persists delivered dedupe keys across restart and server inte
     payload: { notifications: { progress_enabled: true, progress_tiers: [{ until_ms: null, interval_ms: 160 }], min_milestone_gap_ms: 80 } },
   });
   assert.equal(defRes.notifications.progress_enabled, true);
-  assert.ok(!defRes.notifications.enabled_events.includes('task.started'));
-  const startedDefaults = await api('/defaults', {
-    payload: { notifications: { enabled_events: [...defRes.notifications.enabled_events, 'task.started'] } },
-  });
-  assert.deepEqual(startedDefaults.notifications, {
-    ...defRes.notifications, enabled_events: [...defRes.notifications.enabled_events, 'task.started'],
-  });
+  assert.ok(defRes.notifications.enabled_events.includes('task.started'));
+  assert.ok(defRes.notifications.enabled_events.includes('task.queued'));
+  assert.ok(!defRes.notifications.enabled_events.includes('task.cancelled'));
 
   // Start a held task, wait until running, then let 160ms progress interval fire!
   const hold = await api('/tasks', { payload: { agent: 'agy', text: 'hold for steer' }, expected: 202 });

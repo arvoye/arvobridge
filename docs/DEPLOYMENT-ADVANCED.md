@@ -131,3 +131,10 @@ Known limitations: the legacy `webask` path has a narrower feature set; web task
 ### Optional Python document extractors
 
 Node.js handles plain-text reading and original file transfers. Python 3 handles XLSX and PPTX extraction with its standard library. For PDF, DOCX and large-image resizing, install the optional packages with `python -m pip install pypdf python-docx pillow`. Set `WORKBENCH_PYTHON` to that environment's Python executable if needed.
+<a id="notification-recovery"></a>
+
+## Notification recovery and retention
+
+The v0.5.1 development source keeps at most 64 important pending ntfy notices for up to 12 hours, subject to shorter action deadlines and a finite retry budget. The built-in receiver keeps up to 200 messages for up to 12 hours. Each send has a stable receipt key on the private receiver. External ntfy servers may ignore that key. Open links only in your trusted private channel, and use a cursor for offline replay. Read-only details use the existing bounded event history. Closed or expired approvals and questions cannot be resumed from a prior link.
+
+Compare the sender status, the receiver's /v1/health, the phone’s current subscription and VPN route, and the lock-screen result. Receiving an HTTP receipt confirms the server accepted the message. A degraded notification route is recorded locally and can alert through other configured channels. After acceptance resumes, the private route can report recovery. No separate monitor or model request runs.

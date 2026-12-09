@@ -325,12 +325,14 @@ test('Workbench observeQuotaSnapshot formats and dispatches ntfy notifications w
       pushRetryDelaysMs: [],
     });
 
+    const baseNow = Date.now();
+    const firstReset = new Date(baseNow + 3 * 3600_000).toISOString();
     const emitted = wb.observeQuotaSnapshot('codex', {
       status: 'available',
       windows: [
-        { id: 'codex:primary', group: 'codex', window_minutes: 300, remaining_percent: 4, resets_at: '2026-12-08T15:00:00.000Z' },
+        { id: 'codex:primary', group: 'codex', window_minutes: 300, remaining_percent: 4, resets_at: firstReset },
       ],
-    }, Date.UTC(2026, 11, 8, 12, 0, 0));
+    }, baseNow);
 
     assert.equal(emitted.length, 1);
     await wb.pushNotifier.flush(2000);
@@ -342,11 +344,11 @@ test('Workbench observeQuotaSnapshot formats and dispatches ntfy notifications w
     const snapshot = {
       status: 'available',
       windows: [
-        { id: 'codex:primary', group: 'codex', window_minutes: 300, remaining_percent: 100, resets_at: '2026-12-08T20:00:00.000Z' },
+        { id: 'codex:primary', group: 'codex', window_minutes: 300, remaining_percent: 100, resets_at: new Date(baseNow + 8 * 3600_000).toISOString() },
         { id: 'codex:secondary', group: 'codex', window_minutes: 10080, remaining_percent: 56, resets_at: reset },
       ],
     };
-    const observedAt = Date.UTC(2026, 11, 8, 15, 1);
+    const observedAt = Date.parse(firstReset) + 60_000;
     const [recovery] = wb.observeQuotaSnapshot('codex', snapshot, observedAt);
     assert.equal(recovery.type, 'quota.recovered');
     assert.deepEqual(wb.observeQuotaSnapshot('codex', snapshot, observedAt + 1000), []);

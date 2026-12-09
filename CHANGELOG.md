@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- v0.5.1 candidate: private ntfy acknowledges after persistence and reuses message IDs on retry. Important notices get bounded recovery, while finished tasks suppress late progress and expired actions are dropped.
+- Added mobile read-only notification details, compatible Agent question replies, one-time action confirmation, and a labeled onboarding test. Added recommended settings and periodic/event/hybrid progress, with saved preferences preserved.
+- Matched attachment metadata to file deadlines and bounded slow HTTP/WS subscriber queues.
+
 - Documented measured v0.5.0 idle memory and CPU on Windows in both READMEs and the [performance note](./docs/PERFORMANCE.md).
 
 ## 0.5.0 — First Public Release

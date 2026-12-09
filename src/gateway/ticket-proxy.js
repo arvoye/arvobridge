@@ -1,5 +1,6 @@
 const APPROVAL_TICKET_RE = /^\/a\/([a-f0-9]{64})$/;
 const FILE_TICKET_RE = /^\/f\/([a-f0-9]{64})(?:\/[^/]{1,200})?$/;
+const DETAIL_TICKET_RE = /^\/n\/[1-9][0-9]{0,15}\/[a-f0-9]{64}$/;
 const DEFAULT_WORKBENCH_BASE = 'http://127.0.0.1:38781';
 
 function normalizeOrigin(raw) {
@@ -25,9 +26,10 @@ export function createWorkbenchTicketProxy({
     const reqUrl = new URL(request.url);
     const isApproval = APPROVAL_TICKET_RE.test(reqUrl.pathname);
     const isFile = !isApproval && FILE_TICKET_RE.test(reqUrl.pathname);
-    if (!isApproval && !isFile) return new Response(null, { status: 404 });
+    const isDetail = DETAIL_TICKET_RE.test(reqUrl.pathname);
+    if (!isApproval && !isFile && !isDetail) return new Response(null, { status: 404 });
 
-    const allowedMethods = isFile ? ['GET', 'HEAD', 'POST'] : ['GET', 'POST'];
+    const allowedMethods = isDetail ? ['GET'] : isFile ? ['GET', 'HEAD', 'POST'] : ['GET', 'POST'];
     if (!allowedMethods.includes(request.method)) {
       return new Response(null, { status: 405, headers: { allow: allowedMethods.join(', ') } });
     }

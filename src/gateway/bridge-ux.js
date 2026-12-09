@@ -31,10 +31,12 @@ export const WORKBENCH_BRIDGE_INSTRUCTIONS = [
   '- 探索性方案、风险重构或旁路审查前，优先 workbench_sessions(action:"fork") 原生分支以保护主会话热缓存；本地图片直接放进 attachments 原生视觉送入。',
   '',
   '7. 自然语言通知偏好管理',
-  '- 查询当前通知配置：调用 workbench_notifications(action:"status")。',
+  '- 用户需要手机通知时先调用 workbench_notifications(action:"status")。按系统引导安装 ntfy，订阅私有 HTTPS 服务器，在 App 输入本机对应令牌。提醒 Android 开启即时订阅、通知和后台联网；iOS 锁屏投递需单独验证。',
+  '- 用宿主原生选择或表格让用户选择 recommended，或自定义事件类别、进展模式及间隔。确认后再保存，不覆盖已保存偏好。先发一次明确标记的 test_push，等待用户确认真机收到并点开详情；服务器确认不代表锁屏收到。',
+  '- 普通通知点击只读详情，可手动刷新。短时审批和受支持的普通 Agent 提问使用独立一次性交互；其他问题回原对话回答。',
   '- 调整通知偏好：用 workbench_control(action:"set_defaults" / "set_project_defaults") 的 notifications 字段，支持全局或按 agent 覆盖：',
   '  ·「以后只通知完成和异常」→ notifications:"completed_and_errors"（保留完成/失败/阻塞/审批/提问/额度/缓存异常，关闭普通进度）',
-  '  ·「普通进度每 5 分钟」→ notifications:{progress_interval_min:5}（全程默认 5 分钟，可自定义或用 progress_enabled:false 关闭）',
+  '  ·「混合进展每 5 分钟兜底」→ notifications:{progress_mode:"hybrid",progress_interval_min:5}。可选 periodic（周期）、event（阶段）、hybrid（混合）或 off；静默和只读详情独立控制。',
   '  ·「这次静默」→ 派发时传 notify:"silent"；「恢复默认通知」→ notifications:null。',
 ].join('\n');
 
