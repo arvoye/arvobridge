@@ -8,6 +8,8 @@
 
 For people who plan in AI chat, build with local agents, and want to keep following the work away from their desk. Keep using your existing coding agents, AI chats, and subscriptions. ArvoBridge requires neither a separate model API purchase nor a dedicated chat client.
 
+**About 170 MiB at idle.** On Windows 11 with Node.js 24.14.0, the public v0.5.0 `npm start` process tree used about 170 MiB of working set, including launchers. The shared execution and gateway process used about 77 MiB. Agents and tunnels are excluded. [Measurement details](./docs/PERFORMANCE.md)
+
 ## Quick start
 
 Paste this into a coding agent that can run local commands and access the internet. You need Node.js 24+ and a signed-in local agent that can run on its own.

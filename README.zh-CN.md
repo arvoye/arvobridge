@@ -8,6 +8,8 @@
 
 适合习惯在 AI 对话里规划、让本机 Agent 写代码，并想在离开电脑后继续跟进的人。 可复用已有的 Coding Agent、熟悉的 AI 对话和现有订阅。ArvoBridge 不要求额外购买模型 API，也不要求切换到专用聊天客户端。
 
+**空闲内存实测约 170 MiB。** 公开 v0.5.0 在 Windows 11 / Node.js 24.14.0 上用 `npm start` 启动，工作集合计含启动器（执行服务和网关共用的核心进程约 77 MiB）。Agent 和隧道另计。[测量口径与波动](./docs/PERFORMANCE.md)
+
 ## 快速开始
 
 把下面这句话交给你平时使用、能在本机执行命令并联网的 Coding Agent。需要 Node.js 24+ 和一个已登录、能独立工作的本机 Agent。

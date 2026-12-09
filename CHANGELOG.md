@@ -2,6 +2,10 @@
 
 `v0.5.0` is the first public release of ArvoBridge. Entries for `0.3.0` and `0.4.0` summarize earlier internal development milestones for historical context.
 
+## Unreleased
+
+- Documented measured v0.5.0 idle memory and CPU on Windows in both READMEs and the [performance note](./docs/PERFORMANCE.md).
+
 ## 0.5.0 — First Public Release
 
 ArvoBridge is the public name for the project developed internally as Personal AI Workbench.
