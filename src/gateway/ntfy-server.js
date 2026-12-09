@@ -202,18 +202,28 @@ export function createPrivateNtfyServer({
   let messages = [];
   const subscribers = new Set();
   let persistenceOk = true;
+  let historyLoaded = !statePath;
 
-  if (statePath && existsSync(statePath)) {
+  function loadHistory() {
+    if (historyLoaded) return true;
     try {
       const parsed = JSON.parse(readFileSync(statePath, 'utf8'));
+      if (!Array.isArray(parsed?.messages)) throw new Error('Invalid ntfy history');
       const nowSec = Math.floor(Date.now() / 1000);
-      if (Array.isArray(parsed?.messages)) {
-        messages = parsed.messages
-          .filter(m => m && typeof m.id === 'string' && topicSet.has(m.topic) && (!m.expires || m.expires > nowSec))
-          .slice(-MAX_MESSAGES);
+      messages = parsed.messages
+        .filter(m => m && typeof m.id === 'string' && topicSet.has(m.topic) && (!m.expires || m.expires > nowSec))
+        .slice(-MAX_MESSAGES);
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        persistenceOk = false;
+        return false;
       }
-    } catch { persistenceOk = false; }
+    }
+    historyLoaded = persistenceOk = true;
+    return true;
   }
+
+  loadHistory();
 
   function persist(next) {
     if (!statePath) return true;
@@ -232,6 +242,7 @@ export function createPrivateNtfyServer({
   }
 
   function pruneExpired() {
+    if (!loadHistory()) return;
     const nowSec = Math.floor(Date.now() / 1000);
     const before = messages.length;
     messages = messages.filter(m => !m.expires || m.expires > nowSec);
@@ -289,6 +300,7 @@ export function createPrivateNtfyServer({
   function publishMessage(input) {
     const topic = String(input.topic || '').trim();
     if (!topicSet.has(topic)) return null;
+    if (!loadHistory()) throw new Error('NTFY_PERSISTENCE_FAILED');
     pruneExpired();
     const nowSec = Math.floor(Date.now() / 1000);
     const receipt = typeof input.receipt === 'string' && /^[a-f0-9]{64}$/.test(input.receipt) ? input.receipt : null;

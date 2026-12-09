@@ -53,6 +53,20 @@ test('durable receipt, stable duplicate ID, and terminal suppresses late progres
   assert.ok(!first.receipt && !first.task);
 });
 
+test('a history file unreadable during startup is reloaded before accepting new messages', async t => {
+  const stateFile = join(await temporary(t), 'messages.json');
+  await mkdir(stateFile);
+  const ntfy = createPrivateNtfyServer({ token, allowedTopics: [topic], stateFile });
+  t.after(() => ntfy.close());
+  assert.equal((await ntfy.handleRequest(post({ message: 'not yet' }))).status, 503);
+  await rm(stateFile, { recursive: true });
+  await writeFile(stateFile, JSON.stringify({ schema: 1, messages: [
+    { id: 'legacy-message', topic, event: 'message', time: Math.floor(Date.now() / 1000), message: 'legacy' },
+  ] }));
+  assert.equal((await ntfy.handleRequest(post({ message: 'new' }))).status, 200);
+  assert.deepEqual((await events(await poll(ntfy))).map(m => m.message), ['legacy', 'new']);
+});
+
 test('slow HTTP subscriber is removed while history and incremental replay remain available', async t => {
   const ntfy = createPrivateNtfyServer({token, allowedTopics:[topic]});
   t.after(() => ntfy.close());

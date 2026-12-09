@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Specify native host cards for task control, steering, configuration and to-dos. Steering receipts distinguish a live insertion from queued work.
+- Preserve per-agent project notification settings without changing the project’s default Agent.
+- Respect saved service notification preferences during Windows idle restarts.
+- Preserve existing ntfy history when the history file temporarily cannot be read at startup.
+
 - v0.5.1 candidate: private ntfy acknowledges after persistence and reuses message IDs on retry. Important notices get bounded recovery, while finished tasks suppress late progress and expired actions are dropped.
 - Added mobile read-only notification details, compatible Agent question replies, one-time action confirmation, and a labeled onboarding test. Added recommended settings and periodic/event/hybrid progress, with saved preferences preserved.
 - Matched attachment metadata to file deadlines and bounded slow HTTP/WS subscriber queues.

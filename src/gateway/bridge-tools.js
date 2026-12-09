@@ -352,6 +352,27 @@ function resultWindow(result, offset, maxChars) {
 }
 
 const taskPath = id => '/api/tasks/' + id;
+
+function withControlReceipt(result, action, targetTaskId, text) {
+  const method = result.delivery_applied;
+  return {
+    ...result,
+    control_receipt: {
+      action,
+      target_task_id: targetTaskId,
+      instruction_preview: cleanControlPreview(text),
+      ...(result.task_id ? { result_task_id: result.task_id } : {}),
+      ...(result.status ? { status: result.status } : {}),
+      ...(method ? { delivery_applied: method } : {}),
+      ...(result.reason ? { reason: result.reason } : {}),
+    },
+  };
+}
+
+function cleanControlPreview(text) {
+  const line = text.trim().replace(/\s+/g, ' ');
+  return line.length <= 120 ? line : line.slice(0, 119) + '…';
+}
 const sessionPath = id => '/api/sessions/' + id;
 const afterSeq = z.number().int().nonnegative().default(0);
 
@@ -754,7 +775,7 @@ export const tools = {
         if (!args.project_id) throw invalid('set_project_defaults 需要 project_id。');
         const body = {};
         const perAgentKeys = ['model', 'reasoning_effort', 'permission_mode', 'delivery', 'sandbox', 'resource_scope', 'agy_app_data_dir'];
-        const hasScopedConfig = perAgentKeys.some(k => args[k] !== undefined);
+        const hasScopedConfig = [...perAgentKeys, 'notifications'].some(k => args[k] !== undefined);
         if (args.default_agent !== undefined) body.default_agent = args.default_agent;
         if (args.agent !== undefined) {
           if (args.default_agent === undefined && !hasScopedConfig) body.default_agent = args.agent;
@@ -772,11 +793,12 @@ export const tools = {
       if (action === 'cancel') return request(path + '/cancel', { method: 'POST' });
       if (action === 'steer') {
         if (!text) throw invalid('steer 需要非空 text。');
-        return request(path + '/steer', { method: 'POST', body: { text, fallback, client_request_id } });
+        const result = await request(path + '/steer', { method: 'POST', body: { text, fallback, client_request_id } });
+        return withControlReceipt(result, action, task_id, text);
       }
       if (action === 'interrupt') {
         if (!text) throw invalid('interrupt 需要非空 text。');
-        return request('/api/tasks', {
+        const result = await request('/api/tasks', {
           method: 'POST',
           body: {
             agent: task.agent,
@@ -786,6 +808,7 @@ export const tools = {
             client_request_id: client_request_id ?? randomUUID(),
           },
         });
+        return withControlReceipt(result, action, task_id, text);
       }
       if (action === 'approve') {
         const resolved = normalizeApproveDecision(decision ?? choice);

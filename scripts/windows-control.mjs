@@ -65,8 +65,7 @@ async function stop(expected, idleOnly = false) {
   if (expected && (expected.pid !== details.pid || expected.token !== details.token)) {
     throw new Error('工作台实例已变化，取消本次重启。');
   }
-  const controlStatus = idleOnly ? await query('status', details.token) : null;
-  const status = await query(controlStatus?.idleStop ? 'stop-if-idle' : 'stop', details.token);
+  const status = await query(idleOnly ? 'stop-if-idle' : 'stop', details.token);
   if (!status?.ok) {
     if (status?.busy) return false;
     if (!processIsAlive(details.pid)) {
@@ -269,6 +268,7 @@ async function restartWhenIdle({ detached = false, timeoutSec = 1800, settleMs =
       });
       return response.ok ? response.json() : null;
     })().catch(() => null);
+    if (detail?.enabled === false) return null;
     return publishMaintenanceNtfy(title, message, urgent, process.env, detail?.url);
   };
   logLine(`waiting for idle on ${baseUrl} (oldPid=${oldPid}, timeoutSec=${timeoutSec})`);
@@ -285,7 +285,7 @@ async function restartWhenIdle({ detached = false, timeoutSec = 1800, settleMs =
         try {
           preNotice = await notify('ArvoBridge 即将重启',
             '已确认没有运行、排队或待人工处理的任务。仅重启本机 Workbench，期间任务 API 与 MCP 调度会短暂不可用。');
-          logLine(`pre-restart ntfy accepted id=${preNotice}`);
+          logLine(preNotice ? `pre-restart ntfy accepted id=${preNotice}` : 'pre-restart ntfy disabled by preference');
         } catch (error) {
           logLine(error.message);
           return { restarted: false, reason: 'NTFY_PRENOTICE_FAILED', message: error.message };
@@ -314,12 +314,12 @@ async function restartWhenIdle({ detached = false, timeoutSec = 1800, settleMs =
             receipt.recovery_notification_error = error.message;
           }
           writeRestartReceipt(receipt);
-          logLine(`restarted cleanly newPid=${started.pid} health_ok=true recovery_ntfy=${receipt.recovery_ntfy_id || 'unconfirmed'}`);
+          logLine(`restarted cleanly newPid=${started.pid} health_ok=true recovery_ntfy=${receipt.recovery_ntfy_id ?? (receipt.recovery_notification_error ? 'unconfirmed' : 'disabled')}`);
           return { restarted: true, ...receipt, url: started.url };
         } catch (error) {
           logLine(`restart failed: ${error.message}`);
           let alert;
-          try { alert = await notify('ArvoBridge 重启异常', error.message, true); } catch {}
+          try { alert = await notify('ArvoBridge 重启异常', error.message, true, baseUrl, 'service.degraded'); } catch {}
           return { restarted: false, reason: 'RESTART_FAILED', pre_ntfy_id: preNotice, alert_ntfy_id: alert, message: error.message };
         }
       }
