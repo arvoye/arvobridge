@@ -1,5 +1,6 @@
-<h1 align="center">ArvoBridge</h1>
-<p align="center"><strong>Think in chat. Build locally.</strong></p>
+<p align="center">
+  <img src="./docs/assets/cover.png" width="760" alt="ArvoBridge — 在原生 AI 对话中指挥本机 Agent 开发">
+</p>
 <p align="center">在 ChatGPT 原生对话中指挥本机 Coding Agent，随时随地推进开发。</p>
 <p align="center">v0.6.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><a href="#快速开始"><strong>快速开始</strong></a> · <a href="#核心功能">核心功能</a> · <a href="#架构">架构</a> · <a href="./README.md">English</a></p>

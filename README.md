@@ -1,5 +1,6 @@
-<h1 align="center">ArvoBridge</h1>
-<p align="center"><strong>Think in chat. Build locally.</strong></p>
+<p align="center">
+  <img src="./docs/assets/cover.png" width="760" alt="ArvoBridge — Think in chat. Build locally.">
+</p>
 <p align="center">Run your local coding agents from the native ChatGPT conversation, wherever you are.</p>
 <p align="center">v0.6.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><a href="#quick-start"><strong>Quick start</strong></a> · <a href="#features">Features</a> · <a href="#architecture">Architecture</a> · <a href="./README.zh-CN.md">简体中文</a></p>
