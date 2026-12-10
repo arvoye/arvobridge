@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- Add opt-in Windows diagnostics and explicitly authorized service startup to the existing Bridge MCP connection, with on-demand commands through a local MCPHub.
+- Add opt-in native Shell, file reading, directory listing and patch tools to the existing Bridge MCP connection through Coding Tools MCP and an on-demand local MCPHub.
 
 - Use caller-owned task cursors and preserve the current stage in the compact inbox.
 - Render mobile notification details with readable Markdown, elapsed time, grouped activities, and named metrics.

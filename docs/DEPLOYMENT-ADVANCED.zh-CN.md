@@ -147,13 +147,13 @@ ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时
 
 ## Windows 可选 Bridge 维护
 
-维护工具使用已有认证 MCP URL，默认关闭，严格人工审批模式不提供。在现有本机 MCPHub 注册内部 stdio 服务 `workbench-maintenance`，命令使用安装了 Coding Tools MCP 0.5.0 的 Python。参数为 `-m coding_tools_mcp --stdio --workspace <绝对工作区> --permission-mode safe`。在 MCPHub 设置 `startOnDemand: true`，并设置 `idleTimeoutMs`，例如 15000。内部服务无需加入公网路由。
+维护工具使用已有认证 MCP URL，默认关闭，严格人工审批模式不提供。在现有本机 MCPHub 注册内部 stdio 服务 `workbench-maintenance`。使用安装了 Coding Tools MCP 0.5.0 的 Python，参数为 `-m coding_tools_mcp --stdio --workspace <绝对工作区> --permission-mode safe`。设置 `startOnDemand: true` 和适当的 `idleTimeoutMs`，例如 30000。服务留在本机 Hub。
 
-在 Bridge 网关设置 `WORKBENCH_MAINTENANCE=1`，用 `WORKBENCH_MAINTENANCE_ROOT` 指定同一绝对工作区，用 `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` 指定现有 Hub Bearer 文件。Hub 在回环地址监听，默认 18767，端口不同可设置 `WORKBENCH_MAINTENANCE_HUB_PORT`。维护配置无效时，普通 Bridge 工具仍可用。
+Bridge 网关设置 `WORKBENCH_MAINTENANCE=1`、`WORKBENCH_MAINTENANCE_ROOT` 为相同工作区，以及 `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` 为现有 Hub 凭据文件。Hub 在回环地址监听，默认 18767。需要普通 PowerShell 脚本、Shell 表达式或本地开发网络时，可在 Hub 启动参数和网关 `WORKBENCH_MAINTENANCE_PERMISSION_MODE` 同时选用上游 `trusted` 档位。Bridge 会在调用前核对上游工作区与档位。
 
-获准重新加载网关后，刷新现有宿主工具定义。可试 `workbench_shell(action="system")`、`workbench_shell(action="file_stat", path="README.md")` 或 `workbench_shell(action="ports")`，也支持 `processes` 与受管 `bridge_status`。文件仅查询工作区内的元数据，命令为固定操作。Windows safe 模式没有操作系统级文件系统沙箱。
+获准重新加载网关后刷新原宿主工具定义。可试 `workbench_shell(cmd="git status --short", workdir=".")`、`workbench_read_file(path="README.md")` 或 `workbench_list_dir(path=".")`。经授权的补丁用 `workbench_apply_patch`。命令仍在运行时，用 `workbench_shell_io` 传原 `command_id` 与空 `chars` 回读。命令 ID 属于 Hub 当前的 Python 进程，需要在空闲回收前轮询。
 
-如需预授权启动已有 Windows 受管服务，显式设置 `WORKBENCH_MAINTENANCE_ALLOW_START=1`。可选的 `workbench_recover()` 仅按明确恢复请求启动服务，已有实例继续运行。公版一体进程退出时也会失去远程连接。分体部署只有执行服务停机时，仍可用维护入口。网关、Hub 或隧道停机时，使用现有本机维护流程。
+命令遵守上游策略，直接文件工具使用配置工作区。Windows 子 Shell 没有 OS 文件系统沙箱。文件写入、运行已有服务控制脚本等副作用由宿主核对授权。分体部署只有执行服务离线时仍可使用。网关、Hub 或隧道故障时使用现有本机维护路径。
 
 ## 使用 Gemini 规划
 

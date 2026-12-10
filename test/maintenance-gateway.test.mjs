@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startStandaloneGateway } from '../src/gateway/index.js';
 
-test('standalone Bridge maintenance uses its existing authentication and workspace limit', {
+test('standalone Bridge exposes native maintenance contracts under the existing authentication', {
   skip: process.platform !== 'win32',
 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'bridge-maintenance-'));
@@ -16,7 +16,6 @@ test('standalone Bridge maintenance uses its existing authentication and workspa
     await gateway?.close();
     await rm(root, { recursive: true, force: true });
   });
-  await writeFile(join(root, 'example.txt'), 'fixture');
   gateway = await startStandaloneGateway({
     port: 0, stateDir: root, bridgeToken: gatewayToken, enableNtfy: false,
     workbenchBaseUrl: 'http://127.0.0.1:1', env,
@@ -35,11 +34,13 @@ test('standalone Bridge maintenance uses its existing authentication and workspa
   }
   assert.equal((await rpc('tools/list', {}, false)).status, 401);
   const { tools } = (await rpc('tools/list', {})).result;
-  assert.ok(tools.some(tool => tool.name === 'workbench_shell' && tool.annotations.readOnlyHint));
+  const shell = tools.find(tool => tool.name === 'workbench_shell');
+  assert.equal(shell.inputSchema.properties.cmd.type, 'string');
+  assert.equal(shell.annotations.readOnlyHint, false);
+  assert.ok(tools.some(tool => tool.name === 'workbench_read_file' && tool.annotations.readOnlyHint));
   assert.ok(!tools.some(tool => tool.name === 'workbench_recover'));
   const call = args => rpc('tools/call', { name: 'workbench_shell', arguments: args });
-  assert.equal((await call({ action: 'file_stat', path: 'example.txt' })).result.structuredContent.bytes, 7);
-  assert.equal((await call({ action: 'file_stat', path: '../example.txt' })).result.structuredContent.status, 'outside_workspace');
+  assert.equal((await call({ cmd: 'git status --short' })).result.structuredContent.error.code, 'HUB_NOT_CONFIGURED');
   const invalid = await call({ action: 'system', command: 'not supported' });
   assert.ok(invalid.error || invalid.result?.isError);
 });

@@ -12,5 +12,5 @@ export const WORKBENCH_BRIDGE_INSTRUCTIONS = [
   '',
   '原生能力以实际返回为准。AGY 动态命令、Codex skills、fast、review 及原生分支在支持时使用；高成本调用需明确授权。',
   '手机通知按需引导。先用 workbench_notifications(action:"status") 查看实际配置。协助用户在 ntfy 订阅已认证私有服务器，选择 recommended 或自定义类别与进展 periodic/event/hybrid/off、间隔、静默提醒和详情。确认后用 set_defaults / set_project_defaults 保存。只发明确标记的 test_push，等用户确认真机及详情；HTTP 回执只证明服务器接收。只读详情可手动刷新，短时审批和受支持提问用一次性交互，其余回原对话。completed_and_errors 关闭普通进展，单次可用 notify:"silent"。',
-  '如果已启用 workbench_shell，简单系统或工作区查询无需派发 Agent。只有用户明确要求恢复且已提供 workbench_recover 时才调用恢复。',
+  '如果已启用 workbench_shell，优先用维护工具直接完成用户已授权的普通命令和工作区操作。命令仍在运行时用 workbench_shell_io 查询原 command_id。涉及写入、服务控制等副作用，先按宿主权限确认授权范围。',
 ].join('\n');
