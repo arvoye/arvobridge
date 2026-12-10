@@ -143,15 +143,19 @@ v0.5.1 开发版最多保留 64 条待投递的重要 ntfy 通知，最长 12 �
 
 查询进度时，保存 `next_seq` 并在下一次查询作为 `after_seq` 传入。事件页为空时也应查看当前任务快照。
 
-ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时，派发、控制、设置与待办默认使用简洁原生卡片或表格。排队表示已接受等待执行。实际渲染由对话宿主决定。
+ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时，派发、控制、设置与待办默认使用简洁原生卡片或表格。排队表示已接受等待执行。任务卡按当前状态提供一两项操作，例如查询对应任务、查看成果或打开审批。对话宿主选择原生控件或短指令，操作沿用现有授权。
+
+<a id="optional-bridge-maintenance"></a>
 
 ## Windows 可选 Bridge 维护
 
 维护工具使用已有认证 MCP URL，默认关闭，严格人工审批模式不提供。在现有本机 MCPHub 注册内部 stdio 服务 `workbench-maintenance`。使用安装了 Coding Tools MCP 0.5.0 的 Python，参数为 `-m coding_tools_mcp --stdio --workspace <绝对工作区> --permission-mode safe`。设置 `startOnDemand: true` 和适当的 `idleTimeoutMs`，例如 30000。服务留在本机 Hub。
 
+如果 MCPHub 以 Windows 服务账户运行，Python 的绝对路径和虚拟环境所引用的底层解释器都要让**该服务账户**可执行。PATH 也应使用该账户可访问的目录。如果 MCPHub 覆盖子进程 PATH，在启动命令中先设置服务可用的 PATH，再加载 Python 模块。用目录查询和一条只读命令分别验证。用户目录中的运行状态及控制脚本仍由其所属账户操作。
+
 Bridge 网关设置 `WORKBENCH_MAINTENANCE=1`、`WORKBENCH_MAINTENANCE_ROOT` 为相同工作区，以及 `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` 为现有 Hub 凭据文件。Hub 在回环地址监听，默认 18767。需要普通 PowerShell 脚本、Shell 表达式或本地开发网络时，可在 Hub 启动参数和网关 `WORKBENCH_MAINTENANCE_PERMISSION_MODE` 同时选用上游 `trusted` 档位。Bridge 会在调用前核对上游工作区与档位。
 
-获准重新加载网关后刷新原宿主工具定义。可试 `workbench_shell(cmd="git status --short", workdir=".")`、`workbench_read_file(path="README.md")` 或 `workbench_list_dir(path=".")`。经授权的补丁用 `workbench_apply_patch`。命令仍在运行时，用 `workbench_shell_io` 传原 `command_id` 与空 `chars` 回读。命令 ID 属于 Hub 当前的 Python 进程，需要在空闲回收前轮询。
+获准重新加载网关后刷新原宿主工具定义。可试 `workbench_shell(cmd="echo ARVOBRIDGE_OK", workdir=".")`、`workbench_read_file(path="README.md")` 或 `workbench_list_dir(path=".")`。经授权的补丁用 `workbench_apply_patch`。命令仍在运行时，用 `workbench_shell_io` 传原 `command_id` 与空 `chars` 回读。命令 ID 属于 Hub 当前的 Python 进程，需要在空闲回收前轮询。
 
 命令遵守上游策略，直接文件工具使用配置工作区。Windows 子 Shell 没有 OS 文件系统沙箱。文件写入、运行已有服务控制脚本等副作用由宿主核对授权。分体部署只有执行服务离线时仍可使用。网关、Hub 或隧道故障时使用现有本机维护路径。
 

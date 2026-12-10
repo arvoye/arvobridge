@@ -3,7 +3,7 @@
 </p>
 
 <p align="center"><strong>ArvoBridge</strong> · A lightweight bridge between AI chat and local coding agents. Plan, authorize local work and review results in the same conversation.</p>
-<p align="center">v0.5.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
+<p align="center">v0.5.1 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><strong><a href="#quick-start">Quick start</a></strong> · <a href="#features">Features</a> · <a href="#architecture">Architecture</a> · <a href="./README.zh-CN.md">简体中文</a></p>
 
 For people who plan in AI chat, build with local agents, and want to keep following the work away from their desk. Keep using your existing coding agents, AI chats, and subscriptions. ArvoBridge requires neither a separate model API purchase nor a dedicated chat client.
@@ -22,7 +22,7 @@ Paste this into a coding agent that can run local commands and access the intern
 <summary>Manual commands and first connection</summary>
 
 ```sh
-git clone --branch v0.5.0 https://github.com/arvoye/arvobridge.git
+git clone https://github.com/arvoye/arvobridge.git
 cd arvobridge
 npm ci
 npm run doctor

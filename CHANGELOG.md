@@ -7,10 +7,10 @@
 - Add opt-in native Shell, file reading, directory listing and patch tools to the existing Bridge MCP connection through Coding Tools MCP and an on-demand local MCPHub.
 
 - Use caller-owned task cursors and preserve the current stage in the compact inbox.
-- Render mobile notification details with readable Markdown, elapsed time, grouped activities, and named metrics.
+- Rework mobile notification details around stage updates, delivery and the current action. Show context usage and key metrics up front, with grouped files, original text and extended activity on demand. Share the visual treatment and submission feedback across approvals and questions.
 - Archive browser execution and automatic Council behind `WORKBENCH_ARCHIVED_FEATURES`. Local parallel dispatch and handoffs remain available.
 
-- Specify native host cards for task control, steering, configuration and to-dos. Steering receipts distinguish a live insertion from queued work.
+- Specify native host cards for task control, steering, configuration and to-dos. Steering receipts distinguish a live insertion from queued work. Task cards offer state-specific follow-up actions with the current task ID.
 - Preserve per-agent project notification settings without changing the project’s default Agent.
 - Respect saved service notification preferences during Windows idle restarts.
 - Preserve existing ntfy history when the history file temporarily cannot be read at startup.

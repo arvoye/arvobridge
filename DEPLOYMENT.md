@@ -17,7 +17,7 @@ For use on this computer, start the service and connect with [Bearer authenticat
 You need Node.js 24+ and at least one signed-in local agent that can run tasks on its own (Codex, Antigravity, DeepSeek Harness, or a configured ACP agent). Run the commands from the source checkout. You can also download the source from [Releases](https://github.com/arvoye/arvobridge/releases/latest).
 
 ```sh
-git clone --branch v0.5.0 https://github.com/arvoye/arvobridge.git
+git clone https://github.com/arvoye/arvobridge.git
 cd arvobridge
 npm ci
 npm run doctor
@@ -73,7 +73,7 @@ Use a Streamable HTTP MCP client. On the same machine, connect to `http://127.0.
 
 ### Verify with a real task
 
-Your client should discover **9 tools**. Confirm the target workspace and available agent, then dispatch a task and check the result after the local agent finishes. For example:
+Your client should discover **9 tools** by default. The [optional maintenance setup](./docs/DEPLOYMENT-ADVANCED.md#optional-bridge-maintenance-on-windows) adds five tools. Confirm the target workspace and available agent, then dispatch a task and check the result after the local agent finishes. For example:
 
 > Dispatch a read-only task to a local agent to read the first few lines of this project’s README. Wait for it to finish, then tell me the project directory and what it read.
 
@@ -81,13 +81,13 @@ Your client should discover **9 tools**. Confirm the target workspace and availa
 
 ## 4. Phone notifications and approvals (optional)
 
-The workflow below describes the v0.5.1 development source on main. For the stable release use the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
+These steps apply to v0.5.1. For the previous release use the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
 
 In the [ntfy app](https://docs.ntfy.sh/subscribe/phone/), subscribe to `workbench` (or your `NTFY_TOPIC`) and choose **Use another server**. Enter the same HTTPS base URL. Use the `ntfy.token` shown at startup as the Access Token. If the app asks for a username and password, use `workbench` and that token. In ChatGPT, ask for the recommended notification setup or choose the categories and progress cadence yourself. Preview the selection and confirm before saving. Ask for one labeled test notification. It runs without an Agent task. Check that it appears on the phone and opens the test detail. To verify lock-screen delivery, repeat the test once while the phone is locked.
 
 The recommended preset covers waiting/started tasks, completion, failure and interruption, approvals, questions, quota alerts at 20% and 5%, quota recovery, cache anomalies, and maintenance or sustained delivery trouble. Cancellation is optional. Short queue waits stay quiet. Hybrid progress sends meaningful stage changes and checks for new activity every five minutes. You can choose periodic, event, hybrid, or off, select an interval such as 3, 5, 10, or 15 minutes, and control silence warnings and read-only details separately. Saved preferences stay in place.
 
-An ordinary detail link runs for up to 12 hours while the event remains in the history. It opens the latest available task state and the summary from send time. Refresh it manually. Approval and supported non-secret Agent question links apply only to the live request and expire after its actual deadline, usually 15 minutes. File links carry their actual expiry. Use an authenticated private ntfy channel. Android uses the app’s subscription service for instant reception from a private server. Permit notifications and background networking, and check battery restrictions if messages only appear when the app opens. For instant iOS lock-screen delivery, see the [advanced settings](./docs/DEPLOYMENT-ADVANCED.md#phone-details).
+An ordinary detail link runs for up to 12 hours while the event remains in the history. Refresh manually to see the latest state, activity, and delivery. Files, original text and available metrics open on demand within the page. A distinct earlier progress summary is shown when available. Approval and supported non-secret Agent question links apply only to the live request and expire after its actual deadline, usually 15 minutes. File links carry their actual expiry. Use an authenticated private ntfy channel. Android uses the app’s subscription service for instant reception from a private server. Permit notifications and background networking, and check battery restrictions if messages only appear when the app opens. For instant iOS lock-screen delivery, see the [advanced settings](./docs/DEPLOYMENT-ADVANCED.md#phone-details).
 
 If the phone loses its network or VPN while the computer stays online, ntfy can replay retained messages after reconnection. If only the public tunnel is unavailable, the built-in receiver still caches messages locally. If the sender cannot reach the receiver, it retries a bounded set of important messages. If the computer loses its connection, consult the current task state because the Agent may wait or stop. An interrupted task may be marked as an unknown outcome after a service restart. See [recovery and retention](./docs/DEPLOYMENT-ADVANCED.md#notification-recovery).
 

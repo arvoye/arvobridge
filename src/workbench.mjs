@@ -26,7 +26,7 @@ import { cleanupHandoffFile, resolveExplicitHandoffFile, sweepStaleHandoffFiles,
 import { agyPermissionModeFromAcpMode, DELIVERY_MODES, harnessCapabilities, normalizePermissionMode, resolvePermissionProfile } from './harness-capabilities.mjs';
 import { LEGACY_WEB_LIMIT, TEXT_LIMIT, useDirectBrowser } from './limits.mjs';
 import { NotificationStore } from './notifications.mjs';
-import { cleanReadableTitle, DEFAULT_NOTIFICATION_CONFIG, extractFinalConclusion, extractRecentActivities, normalizeNotificationConfig, TaskProgressTracker } from './progress-notifier.mjs';
+import { cleanReadableTitle, DEFAULT_NOTIFICATION_CONFIG, extractFinalConclusion, extractRecentActivities, extractStageUpdate, normalizeNotificationConfig, TaskProgressTracker } from './progress-notifier.mjs';
 import { PushNotifier, WORKBENCH_EVENT_CATALOG } from './push-notifier.mjs';
 import { canonicalPathForCreate, hasGit, isInside, isWithin, pathKey, projectDirectories, projectRoots } from './paths.mjs';
 import { detectAgyNativeAppDataDir, listNativeSessions, parseNativeSessionId, readNativeSession } from './native-sessions.mjs';
@@ -276,11 +276,15 @@ export class Workbench {
     const task = this.describeTask(job, 0);
     const session = this.data.sessions.find(item => item.id === job.sessionId);
     task.model ??= session?.model ?? null;
+    const answer = task.finished_at ? job.answer || '' : '';
+    const conclusion = answer && (extractFinalConclusion(answer, 2400, { explicitOnly: true }) ||
+      (task.status === 'completed' ? extractFinalConclusion(answer, 2400) : extractStageUpdate(answer).stage_summary));
     return {
       event, task,
-      result: task.finished_at ? redactSecrets(extractFinalConclusion(job.answer || '', 6000, { explicitOnly: true })) : null,
-      output: task.finished_at ? redactSecrets(extractFinalConclusion(job.answer || '', 6000)) : null,
-      activities: (job.events || []).slice(-50).map(({ at, summary }) => ({ at, summary })),
+      stage_detail: !task.finished_at ? job.stageDetail : null,
+      result: conclusion ? redactSecrets(conclusion) : null,
+      output: answer ? redactSecrets(extractFinalConclusion(answer, 6000, { includeFullText: true })) : null,
+      activities: (job.events || []).slice(-50).map(({ at, stage, summary }) => ({ at, stage, summary })),
     };
   }
 

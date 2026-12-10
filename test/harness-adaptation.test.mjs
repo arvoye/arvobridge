@@ -259,7 +259,9 @@ test('Project session default continuation, parallel new_session, temp MD handof
   const htmlPage = await fetch(ticketUrl, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
   assert.equal(htmlPage.status, 200);
   assert.equal(htmlPage.headers.get('x-frame-options'), 'DENY');
-  assert.match(await htmlPage.text(), /一次性操作确认/);
+  const approvalHtml = await htmlPage.text();
+  assert.match(approvalHtml, /等待审批/);
+  assert.match(approvalHtml, /<button[^>]*value="approve"[^>]*>允许本次<\/button>/);
   const submitTicket = await fetch(ticketUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: base },
@@ -832,7 +834,9 @@ test('Test runs never leak live ntfy/push notifications and expired approvals be
   const expiredPage = await fetch(base + pending.input.approval_path);
   assert.equal(expiredPage.status, 410);
   assert.match(expiredPage.headers.get('content-type') || '', /text\/html/i);
-  assert.match(await expiredPage.text(), /审批链接已失效/);
+  const expiredHtml = await expiredPage.text();
+  assert.match(expiredHtml, /操作链接已失效/);
+  assert.doesNotMatch(expiredHtml, /<button/);
 
   // 4. Zero outbound pushes were attempted despite process.env.WORKBENCH_NTFY_URL being set
   assert.deepEqual(pushCalls, []);

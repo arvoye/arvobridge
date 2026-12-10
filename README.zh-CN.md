@@ -3,7 +3,7 @@
 </p>
 
 <p align="center"><strong>ArvoBridge</strong> · 把本机 Coding Agent 接入日常使用的 AI 对话。在同一个对话里规划、授权执行、跟进进度并验收。</p>
-<p align="center">v0.5.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
+<p align="center">v0.5.1 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 <p align="center"><strong><a href="#快速开始">快速开始</a></strong> · <a href="#核心功能">核心功能</a> · <a href="#架构">架构</a> · <a href="./README.md">English</a></p>
 
 适合习惯在 AI 对话里规划、让本机 Agent 写代码，并想在离开电脑后继续跟进的人。 可复用已有的 Coding Agent、熟悉的 AI 对话和现有订阅。ArvoBridge 不要求额外购买模型 API，也不要求切换到专用聊天客户端。
@@ -22,7 +22,7 @@
 <summary>手动安装命令与首次连接</summary>
 
 ```sh
-git clone --branch v0.5.0 https://github.com/arvoye/arvobridge.git
+git clone https://github.com/arvoye/arvobridge.git
 cd arvobridge
 npm ci
 npm run doctor

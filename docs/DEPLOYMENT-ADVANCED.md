@@ -145,15 +145,17 @@ Compare the sender status, the receiver's /v1/health, the phone’s current subs
 
 For progress, save the returned `next_seq` and send it as `after_seq` on the next poll. The current snapshot can change even when the event page is empty.
 
-ArvoBridge supplies structured receipts for live steering and queued instructions. In a compatible host, the instructions prefer compact native cards or tables for dispatch, task controls, settings and to-dos. A queue receipt confirms acceptance into the queue. The chat host decides how to render those fields.
+ArvoBridge supplies structured receipts for live steering and queued instructions. In a compatible host, the instructions prefer compact native cards or tables for dispatch, task controls, settings and to-dos. A queue receipt confirms acceptance into the queue. Task cards suggest one or two actions for the current state, such as polling the exact task, viewing its result, or opening an approval. The host chooses native controls or short follow-up commands. Existing authorization still applies.
 
 ## Optional Bridge maintenance on Windows
 
 Maintenance uses the existing authenticated MCP URL. It is off by default and unavailable in strict operator mode. Register an internal stdio server named `workbench-maintenance` in your local MCPHub. Use Python with Coding Tools MCP 0.5.0 and arguments `-m coding_tools_mcp --stdio --workspace <absolute-workspace> --permission-mode safe`. Set `startOnDemand: true` and an `idleTimeoutMs` such as 30000. Keep this server on the local Hub.
 
+If MCPHub runs as a Windows service account, use an absolute Python path and a base interpreter the **service account** can execute. Use a PATH that account can read. If MCPHub replaces the child PATH, set a service-safe PATH in its launch command before importing the Python module. Verify with both directory listing and a read-only shell command. User-profile state and control scripts still require the account that owns them.
+
 On the Bridge gateway, set `WORKBENCH_MAINTENANCE=1`, `WORKBENCH_MAINTENANCE_ROOT` to the same workspace, and `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` to the existing Hub credential file. The Hub must listen on loopback, port 18767 by default. If you want the upstream `trusted` profile for ordinary PowerShell scripts, shell expressions and development networking, set it in both the Hub command and `WORKBENCH_MAINTENANCE_PERMISSION_MODE`. The bridge checks the upstream workspace and profile before calling a tool.
 
-After an approved gateway reload, refresh the existing tool schema. Try `workbench_shell(cmd="git status --short", workdir=".")`, `workbench_read_file(path="README.md")` or `workbench_list_dir(path=".")`. Use `workbench_apply_patch` for an authorized patch. A running command can be polled using `workbench_shell_io` with the original `command_id` and empty `chars`. The command ID belongs to the Hub's current Python process. Poll before its idle deadline.
+After an approved gateway reload, refresh the existing tool schema. Try `workbench_shell(cmd="echo ARVOBRIDGE_OK", workdir=".")`, `workbench_read_file(path="README.md")` or `workbench_list_dir(path=".")`. Use `workbench_apply_patch` for an authorized patch. A running command can be polled using `workbench_shell_io` with the original `command_id` and empty `chars`. The command ID belongs to the Hub's current Python process. Poll before its idle deadline.
 
 The upstream policy applies to commands. Direct file tools use the configured workspace. Windows does not enforce an OS filesystem sandbox for the child shell. Confirm side effects in the host, including file edits and the use of existing service control scripts. Split deployments can keep the tools available when only the executor is offline. Gateway, Hub or tunnel outages use the existing local maintenance path.
 

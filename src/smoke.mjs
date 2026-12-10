@@ -83,6 +83,9 @@ async function main() {
     if (typeof init?.instructions !== 'string' || !init.instructions.includes('ArvoBridge')) {
       throw new Error('initialize did not return expected server instructions');
     }
+    if (!init.instructions.includes('操作携带当前 task_id') || !init.instructions.includes('查进度”并调用 workbench_poll')) {
+      throw new Error('initialize did not return the task-card action instructions');
+    }
     if (init?.serverInfo?.name !== 'workbench-bridge' || init?.serverInfo?.title !== 'ArvoBridge') {
       throw new Error('initialize did not return the stable MCP server name and ArvoBridge title');
     }

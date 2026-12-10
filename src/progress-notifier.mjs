@@ -233,30 +233,33 @@ export function cleanReadableTitle(text, maxLen = 40) {
 }
 
 export function extractStageUpdate(answerText) {
-  if (typeof answerText !== 'string' || !answerText.trim()) {
-    return { stage_summary: null, next_step: null };
+  const empty = { stage_summary: null, next_step: null };
+  if (typeof answerText !== 'string' || !answerText.trim()) return empty;
+  const prose = answerText.replace(/```[\s\S]*?(?:```|$)/g, '\n');
+  const plans = /^(?:计划(?=[：:\s]|$)|接下来|下一步|我会|我将|我先|先(?:读取|查看|检查|核对|确认)|I(?:'ll| will)\b|(?:Plan|Next steps?)(?=[：:\s]|$))/i;
+  const nextStepPattern = /(?:下一步|接下来|随后|接着|然后|Next(?:\s+step)?)[：:\s]+([^。\n；;]{4,90})/i;
+  for (const paragraph of prose.trim().split(/\r?\n\s*\r?\n/).reverse()) {
+    if (/^\{[\s\S]*\}$/.test(paragraph.trim())) continue;
+    const sentences = paragraph.split(/(?<=[。！？!?])|(?<=\.)\s+|\r?\n/)
+      .map(line => line.replace(/^\s*([#>*-]+|\d+[.)])\s*/, '').replace(/\`+|\*\*+/g, '').trim())
+      .filter(line => line.length >= 10 && !plans.test(line) &&
+        (/[。！？.!?]$/.test(line) || /^(?:最新阶段[：:]|阶段进展[：:]|已(?:完成|验证|修复|确认)|(?:Completed|Verified|Fixed)\b)/i.test(line)));
+    if (!sentences.length) continue;
+    const complete = sentences.filter(line => line.length <= 1000);
+    if (!complete.length) continue;
+    let stage = complete.pop();
+    for (const line of complete.reverse()) {
+      if (line.length + stage.length + 1 > 180) break;
+      stage = line + ' ' + stage;
+    }
+    const original = paragraph.trim();
+    return {
+      stage_summary: stage,
+      stage_detail: original.length <= 1600 ? original : null,
+      next_step: nextStepPattern.exec(original)?.[1]?.trim() ?? null,
+    };
   }
-  // Remove fenced code blocks so we extract human-readable stage text only
-  const stripped = answerText.replace(/```[\s\S]*?(?:```|$)/g, '\n');
-  const paragraphs = stripped
-    .split(/\n{2,}/)
-    .map(p => p.replace(/^\s*(?:[#>*\-]+\s*)/gm, '').replace(/`+/g, '').replace(/\*\*+/g, '').replace(/\s+/g, ' ').trim())
-    .filter(p => p.length >= 10 && !/^\{[\s\S]*\}$/.test(p));
-  if (!paragraphs.length) return { stage_summary: null, next_step: null };
-  const latest = [...paragraphs].reverse().find(p => !/^(?:(?:计划|Plan)(?=[：:\s]|$)|接下来[：:]|下一步[：:]|我会先|我将|我先|I(?:'ll| will)\b|Plan[：:]|Next steps?[：:])/i.test(p)
-    || /(?:已完成|已验证|已修复|\bcompleted\b|\bverified\b|\bfixed\b)/i.test(p));
-  if (!latest) return { stage_summary: null, next_step: null };
-  // Streaming replies can append several stages to a single paragraph.
-  const tail = latest.slice(-179);
-  const firstSentenceEnd = tail.search(/[。！？!?]|\.\s/);
-  const stageSummary = latest.length <= 180 ? latest :
-    '…' + (firstSentenceEnd >= 0 && firstSentenceEnd < 30 ? tail.slice(firstSentenceEnd + 1).trimStart() : tail);
-
-  let nextStep = null;
-  const nextRe = /(?:下一步|接下来|随后|接着|然后|Next(?:\s+step)?)[：:\s]+([^。\n；;]{4,90})/i;
-  const match = nextRe.exec(latest);
-  if (match?.[1]) nextStep = match[1].trim();
-  return { stage_summary: stageSummary, next_step: nextStep };
+  return empty;
 }
 
 /**
@@ -265,7 +268,7 @@ export function extractStageUpdate(answerText) {
  * - Long answers prefer the final explicit conclusion/summary heading section if it fits cleanly,
  *   otherwise fall back to a paragraph-aligned tail slice so the opening preamble never hides the final result.
  */
-export function extractFinalConclusion(answerText, maxLen = 6000, { explicitOnly = false } = {}) {
+export function extractFinalConclusion(answerText, maxLen = 6000, { explicitOnly = false, includeFullText = false } = {}) {
   if (typeof answerText !== 'string') return '';
   const trimmed = answerText.trim();
   if (!trimmed) return '';
@@ -275,7 +278,7 @@ export function extractFinalConclusion(answerText, maxLen = 6000, { explicitOnly
     const start = m.index;
     lastMatchIdx = start;
   }
-  if (lastMatchIdx >= 0) {
+  if (!includeFullText && lastMatchIdx >= 0) {
     const section = trimmed.slice(lastMatchIdx).trim();
     return section.length > maxLen ? section.slice(0, maxLen - 1).trimEnd() + '…' : section;
   }
@@ -572,9 +575,12 @@ export class TaskProgressTracker {
     this.#runtime.lastActivityAt = Math.max(this.#runtime.lastActivityAt, at);
     this.#runtime.lastVisibleTextAt = at;
     this.#silenceSent = false;
-    const { stage_summary, next_step } = extractStageUpdate(fullText);
-    if (stage_summary) this.#runtime.latestStageText = stage_summary;
-    if (stage_summary) this.#runtime.latestNextStep = next_step;
+    const { stage_summary, stage_detail, next_step } = extractStageUpdate(fullText);
+    if (stage_summary) {
+      this.#runtime.latestStageText = stage_summary;
+      this.#job.stageDetail = stage_detail !== stage_summary ? stage_detail : null;
+      this.#runtime.latestNextStep = next_step;
+    }
     this.#syncJobSnapshot();
     this.#maybeEmitMilestone(at);
   }

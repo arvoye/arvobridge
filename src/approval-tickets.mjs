@@ -1,21 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { redactSecrets } from './file-exchange.mjs';
 
+import { disclosure, escapeHtml, icon, mobilePage, rows, safe, ticketMeta, ticketScript } from './notification-page.mjs';
+
 const TICKET_RE = /^[a-f0-9]{64}$/;
 const DEFAULT_TTL_MS = 15 * 60 * 1000;
 
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
 /**
- * Single-use ticket store dedicated solely to quick mobile permission approvals (/a/<64hex>).
- * Questions, progress checks, steering, and deliverable acceptance stay in the AI conversation.
+ * Single-use mobile tickets for supported approvals and questions (/a/<64hex>).
  */
 export class ApprovalTicketStore {
   #tickets = new Map();
@@ -76,184 +68,6 @@ export class ApprovalTicketStore {
   }
 }
 
-const BASE_STYLES = `
-  :root { color-scheme: light dark; --page:#fff; --surface:#f7f7f8; --text:#202123; --muted:#62646a; --line:#e3e3e7; --accent:#25262a; --on-accent:#fff; --success:#146646; --success-bg:#e8f5ed; --warning:#795500; --warning-bg:#fcf2d9; --danger:#9b3033; --danger-bg:#fbebeb; }
-  @media (prefers-color-scheme: dark) {
-    :root { --page:#212121; --surface:#2c2c2c; --text:#f2f2f2; --muted:#b6b6bc; --line:#424247; --accent:#f1f1f3; --on-accent:#232325; --success:#9bdcba; --success-bg:#223c30; --warning:#f2d08a; --warning-bg:#413720; --danger:#ffb4b5; --danger-bg:#482e31; }
-  }
-  *, *::before, *::after { box-sizing:border-box; }
-  body { font:15px/1.55 system-ui,-apple-system,sans-serif; margin:0; padding:clamp(16px,5vw,32px); background:var(--page); color:var(--text); }
-  main { max-width:600px; margin:0 auto; min-width:0; }
-  h1 { font-size:clamp(23px,6vw,30px); line-height:1.2; letter-spacing:-.025em; margin:0 0 16px; overflow-wrap:anywhere; }
-  h2 { font-size:17px; margin:0 0 10px; }
-  h3 { font-size:15px; margin:12px 0 5px; }
-  dl { display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:6px 16px; font-size:13px; margin:0 0 12px; }
-  dt, .meta, #status { color:var(--muted); }
-  dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-  section { border:1px solid var(--line); border-radius:16px; padding:16px; margin:16px 0; overflow-wrap:anywhere; }
-  section p, section ul, section ol { margin:0 0 8px; }
-  section > :last-child { margin-bottom:0; }
-  ul, ol { padding-inline-start:22px; }
-  pre { padding:12px; background:var(--surface); border-radius:8px; overflow:auto; max-height:42vh; font:13px/1.55 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
-  code { font-family:ui-monospace,monospace; }
-  .badge { display:inline-block; border-radius:999px; padding:3px 9px; font-size:12px; font-weight:650; background:var(--surface); color:var(--text); }
-  .badge.completed { color:var(--success); background:var(--success-bg); }
-  .badge.queued,.badge.input_required,.badge.unknown { color:var(--warning); background:var(--warning-bg); }
-  .badge.failed { color:var(--danger); background:var(--danger-bg); }
-  .toolbar { display:flex; align-items:center; justify-content:space-between; margin:0 0 10px; color:var(--muted); font-size:13px; }
-  .toolbar a { color:var(--text); padding:7px 10px; border:1px solid var(--line); border-radius:8px; text-decoration:none; }
-  details { border-top:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere; }
-  details dl { margin:10px 0 0; }
-  summary { cursor:pointer; font-weight:600; }
-  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-  .btn { flex:1 1 125px; min-height:44px; border:0; border-radius:10px; padding:10px 14px; font:inherit; font-weight:650; cursor:pointer; }
-  .primary { background:var(--accent); color:var(--on-accent); }
-  .secondary { background:var(--surface); color:var(--text); }
-  .danger { background:var(--danger-bg); color:var(--danger); }
-  .btn:disabled { opacity:.5; cursor:not-allowed; }
-  a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
-`;
-
-export function renderExpiredTicketHtml() {
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>审批链接已失效</title>
-<style>${BASE_STYLES}</style>
-</head>
-<body>
-<main>
-  <h1>审批链接已失效 <span class="badge">已结束</span></h1>
-  <p style="font-size:14px;line-height:1.6;color:var(--muted)">该一次性权限审批链接已超时、已处理完成，或所在服务已重启。无需重复操作，可返回原对话继续协作。</p>
-</main>
-</body>
-</html>`;
-}
-
-export function renderApprovalTicketHtml(record) {
-  const v = record.view;
-  const decisions = Array.isArray(v.available_decisions) ? v.available_decisions : ['approve', 'deny'];
-  const fileLines = (v.files || []).map(f => [f.action, f.path, f.destination ? '→ ' + f.destination : ''].filter(Boolean).join(' ')).join('\n');
-  const rows = [
-    ['任务', v.task_title],
-    ['对话', v.session_title && v.session_title !== v.task_title ? v.session_title : ''],
-    ['项目', v.project_name || v.project_id],
-    ['Agent', v.agent ? String(v.agent).toUpperCase() : ''],
-    ['操作类型', v.category],
-    ['工具', v.tool],
-    ['目标', v.target],
-    ['原因', v.reason],
-    ['影响', v.impact],
-    ['权限范围', v.permissions],
-  ].filter(([, val]) => Boolean(val));
-  const techRows = [
-    ['任务 ID', v.task_id],
-    ['会话 ID', v.session_id],
-    ['项目 ID', v.project_id],
-    ['工作目录', v.cwd],
-  ].filter(([, val]) => Boolean(val));
-
-  const buttonHtml = [
-    decisions.includes('approve') && v.can_approve ? '<button data-decision="approve" class="btn primary">允许本次</button>' : '',
-    decisions.includes('approve_session') && v.can_approve ? '<button data-decision="approve_session" class="btn secondary">本会话同类放行</button>' : '',
-    decisions.includes('approve_rule') && v.can_approve ? '<button data-decision="approve_rule" class="btn secondary">允许并记住规则</button>' : '',
-    '<button data-decision="deny" class="btn danger">拒绝</button>',
-  ].filter(Boolean).join('\n      ');
-
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>一次性操作确认</title>
-<style>${BASE_STYLES}</style>
-</head>
-<body>
-<main>
-  <h1>Agent 操作确认</h1>
-  <p class="meta"><span class="badge input_required">等待审批</span> · 一次性链接</p>
-  <dl>
-    ${rows.map(([k, val]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(val)}</dd>`).join('\n    ')}
-  </dl>
-  ${v.command ? `<strong>命令</strong><pre>${escapeHtml(v.command)}</pre>` : ''}
-  ${fileLines ? `<strong>涉及文件</strong><pre>${escapeHtml(fileLines)}</pre>` : ''}
-  <p class="meta" id="expiry" data-expires="${Number(record.expires_at)}"></p>
-  <div class="actions">
-      ${buttonHtml}
-  </div>
-  <p id="status">此链接仅限本次操作有效，提交后立即失效。</p>
-  ${techRows.length ? `<details><summary>技术详情（ID 与路径）</summary><dl>${techRows.map(([k, val]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(val)}</dd>`).join('')}</dl></details>` : ''}
-</main>
-<script>
-const expiry = document.getElementById('expiry');
-const statusEl = document.getElementById('status');
-const buttons = [...document.querySelectorAll('button[data-decision]')];
-const expiresAt = Number(expiry.dataset.expires);
-function tick() {
-  const left = Math.ceil((expiresAt - Date.now()) / 1000);
-  expiry.textContent = left > 0 ? ('剩余 ' + left + ' 秒到期') : '已到期';
-  if (left <= 0) buttons.forEach(b => b.disabled = true);
-}
-tick();
-setInterval(tick, 1000);
-for (const btn of buttons) {
-  btn.addEventListener('click', async () => {
-    buttons.forEach(b => b.disabled = true);
-    statusEl.textContent = '正在提交确认…';
-    try {
-      const res = await fetch(location.pathname, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision: btn.dataset.decision }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) statusEl.textContent = '决策已记录。请返回原对话确认任务后续状态。';
-      else if (res.status === 409 || res.status === 410) statusEl.textContent = '审批已结束，请返回原对话核对状态。';
-      else {
-        statusEl.textContent = '提交失败：' + (data.error?.message || res.status);
-        if (expiresAt > Date.now()) buttons.forEach(b => b.disabled = false);
-      }
-    } catch {
-      statusEl.textContent = '请求结果未确认。刷新此页或回原对话核对；若已处理，链接会失效。';
-    }
-  });
-}
-</script>
-</body>
-</html>`;
-}
-
-// Notification views share the dark mobile ticket styling. All state is read on demand.
-function mobilePage(title, body, script = '') {
-  title = redactSecrets(title);
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(title)}</title>
-<style>${BASE_STYLES}
-  a { color: var(--text); }
-  textarea, select { display: block; box-sizing: border-box; width: 100%; margin: 8px 0; padding: 8px; color: inherit; background: var(--surface); }
-  fieldset { border: 1px solid var(--line); margin: 12px 0; min-width: 0; }
-  label { display: block; margin: 8px 0; }
-  legend { overflow-wrap: anywhere; }
-</style></head><body><main><h1>${escapeHtml(title)}</h1>${body}</main>${script}</body></html>`;
-}
-
-function mobileRows(rows) {
-  return '<dl>' + rows.filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(redactSecrets(String(value)))}</dd>`).join('') + '</dl>';
-}
-
-const displayState = {
-  queued: '排队中', running: '运行中', completed: '已完成', failed: '失败',
-  input_required: '等待输入', cancelled: '已取消', unknown: '结果待核对',
-};
-
-function disclosureBlock(title, value) {
-  return value ? `<details><summary>${escapeHtml(title)}</summary><pre>${escapeHtml(redactSecrets(String(value)))}</pre></details>` : '';
-}
-
 // Render a small read-only Markdown subset. Escape all text before adding markup.
 function deliveryMarkdown(text) {
   const inline = line => escapeHtml(line)
@@ -293,117 +107,163 @@ function deliveryMarkdown(text) {
     }).join('');
 }
 
-function elapsedTime(ms) {
+
+const states = {
+  queued:'排队中', running:'运行中', completed:'已完成', failed:'失败',
+  input_required:'等待输入', cancelled:'已取消', unknown:'中断 · 待核对',
+};
+const noticeTitles = {
+  'notification.test':'通知连通性测试', 'service.maintenance':'服务维护', 'service.recovered':'服务已恢复',
+  'service.degraded':'服务连接异常', 'quota.low':'额度预警', 'quota.recovered':'额度已恢复', 'cache.anomaly':'缓存读取异常',
+};
+const tokenValue = value => Number.isFinite(value) && value >= 0 ? value.toLocaleString('zh-CN') : null;
+const percent = (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits).replace(/\.0+$/, '') + '%' : null;
+
+function duration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return null;
   const seconds = Math.floor(ms / 1000);
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  return (hours ? hours + ' 小时 ' : '') + (minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return [h ? h + 'h' : '', m ? m + 'm' : '', seconds % 60 + 's'].filter(Boolean).join(' ');
 }
 
-function activityText(activities) {
+function stamp(at, date = false) {
+  if (!Number.isFinite(at)) return '';
+  const time = new Date(at);
+  return `<time datetime="${time.toISOString()}">${date ? time.toLocaleString('zh-CN', { hour12: false }) : time.toLocaleTimeString('zh-CN', { hour12: false })}</time>`;
+}
+
+function prose(title, text, className = '') {
+  return text ? `<section class="content ${className}"><h2>${title}</h2><div class="prose">${deliveryMarkdown(String(text))}</div></section>` : '';
+}
+
+function stats(items) {
+  const available = items.filter(([, value]) => value != null && value !== '').slice(0, 2);
+  return available.length ? '<dl class="stats">' + available.map(([label, value, text]) =>
+    `<div class="stat"><dt>${label}</dt><dd class="${text ? 'text' : 'numeric'}">${safe(value)}</dd></div>`).join('') + '</dl>' : '';
+}
+
+function contextMeter(context) {
+  const used = context?.totalTokens ?? context?.total_tokens ?? context?.used_tokens ?? context?.used;
+  const max = context?.modelContextWindow ?? context?.model_context_window ?? context?.context_window ?? context?.size;
+  if (!tokenValue(used) || !Number.isFinite(max) || max <= 0) return '';
+  const ratio = used / max * 100;
+  return `<div class="context"><div class="context-label"><span>上下文占用</span><b class="numeric">${percent(ratio, 2)}</b></div>
+<progress aria-label="上下文占用" value="${Math.min(ratio, 100)}" max="100"></progress>
+<small class="numeric">${tokenValue(used)} / ${tokenValue(max)} Token</small></div>`;
+}
+
+function activityList(activities) {
   const groups = [];
-  for (const { summary, at } of activities) {
+  for (const { stage, at, summary } of activities) {
     if (!summary) continue;
-    const last = groups.at(-1);
-    if (last?.summary === summary) {
-      last.count++;
-      last.at = at;
-    } else groups.push({ summary, at, count: 1 });
+    const previous = groups.at(-1);
+    if (previous?.summary === summary && previous.stage === stage) {
+      previous.count++;
+      previous.at = at;
+    } else groups.push({ stage, at, summary, count: 1 });
   }
-  return groups.slice(-8).map(({ summary, at, count }) => [
-    Number.isFinite(at) ? new Date(at).toLocaleTimeString('zh-CN') : null,
-    summary + (count > 1 ? ' × ' + count : ''),
-  ].filter(Boolean).join('  ')).join('\n');
+  const recent = groups.reverse();
+  const list = items => '<ul class="timeline">' + items.map(({ stage, summary, at, count }) =>
+    `<li class="activity">${icon(({tool:'terminal', responding:'message', file:'file'})[stage] ?? 'activity')}<span>${safe(summary)}${count > 1 ? ' <small>×' + count + '</small>' : ''}</span>${stamp(at)}</li>`).join('') + '</ul>';
+  return recent.length ? `<section class="content"><h2>近期活动</h2>${list(recent.slice(0, 3))}
+${disclosure('更多活动', recent.length > 3 ? list(recent.slice(3)) : '', recent.length > 3 ? String(recent.length - 3) : '')}</section>` : '';
 }
 
-const tokenValue = value => Number.isFinite(value) ? value.toLocaleString('zh-CN') : null;
+function fileGroups(files) {
+  const groups = new Map();
+  for (const path of files.slice(0, 60)) {
+    if (typeof path !== 'string') continue;
+    const parent = path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(path);
+  }
+  return groups.size ? '<ul class="file-list">' + [...groups].map(([parent, paths]) => `<li>
+<small class="with-icon">${icon('folder')}${safe(parent.split(/[\\/]/).filter(Boolean).at(-1) || '项目根目录')}</small>
+${paths.map(path => parent ? `<details class="file-path"><summary>${safe(path.slice(parent.length))}</summary><code>${safe(path)}</code></details>` : '<div>' + safe(path) + '</div>').join('')}</li>`).join('') + '</ul>' : '';
+}
 
 export function renderNotificationDetailHtml(detail) {
-  if (!detail) return mobilePage('通知已过期', '<p>记录已过期或已从通知历史清理，请返回原对话查看最新状态。</p>');
-  const { event, task, result, output, activities = [] } = detail;
-  const progress = task?.progress;
-  const usage = task?.usage_summary;
-  const context = task?.context_usage;
-  const duration = task?.elapsed_ms ?? event.duration_ms;
-  const running = task && !task.finished_at && ['running', 'queued', 'input_required'].includes(task.status);
-  const active = running ? progress?.liveness?.active_tool || progress?.latest_tool || progress?.liveness?.label || task.summary : null;
+  if (!detail) return mobilePage('通知已过期', '<p class="content muted">记录已过期或已从通知历史清理。返回原对话查看最新状态。</p>');
+  const { event, task, result, output, stage_detail, activities = [] } = detail;
+  const { progress, usage_summary: usage } = task ?? {};
   const quota = event.quota;
   const status = task?.error?.code === 'OUTCOME_UNKNOWN' ? 'unknown' : task?.status ?? event.status;
-  const statusText = task?.error?.code === 'OUTCOME_UNKNOWN' ? '中断 · 结果待核对' : displayState[status];
-  const badge = statusText ? '<span class="badge ' + escapeHtml(status) + '">' + statusText + '</span>' : '只读通知';
-  const timing = mobileRows([
-    ['Agent', task?.agent ?? event.agent],
-    ['运行耗时', elapsedTime(duration)],
-    ['通知时间', new Date(event.at).toLocaleString('zh-CN')],
-    ['原因', task?.error?.message ?? event.error],
-    ['当前活动', active],
-    ['额度窗口', quota?.label],
-    ['采样剩余', Number.isFinite(quota?.remaining_percent) ? quota.remaining_percent + '%' : null],
+  const running = task && !task.finished_at && ['running', 'queued', 'input_required'].includes(status);
+  const live = running ? progress?.liveness : null;
+  const active = live?.active_tool || live?.label;
+  const stage = running && !progress?.latest_stage_summary?.startsWith('…') ? progress?.latest_stage_summary : null;
+  const rawStage = running ? stage_detail : null;
+  const eventSummary = event.result_preview || event.progress?.stage_summary || event.summary;
+  const normal = value => String(value ?? '').replace(/\s|[*#`…]/g, '');
+  const snapshot = normal(eventSummary);
+  const title = task?.title || noticeTitles[event.type] || event.task_title || '通知详情';
+  const error = task?.error?.message ?? event.error?.message ?? (typeof event.error === 'string' ? event.error : null);
+  const cache = percent(Number.isFinite(usage?.cache_hit_ratio) ? usage.cache_hit_ratio * 100 : null);
+  const files = task?.changed_files ?? [];
+  const permissions = ({ full:'Full', safe:'Safe', default:'默认', plan:'规划', readonly:'只读' })[task?.permission_mode] ?? task?.permission_mode;
+  const metrics = task ? stats([
+    ['耗时', duration(task.elapsed_ms ?? event.duration_ms)], running ? ['权限', permissions, true] : ['缓存命中', cache],
+    running ? ['缓存命中', cache] : ['改动文件', files.length ? files.length + ' 个' : null],
+  ]) : stats([['剩余额度', percent(quota?.remaining_percent)], ['额度窗口', quota?.label, true]]);
+  const secondary = rows([
+    ['模型', task?.model], ['推理强度', task?.reasoning_effort], ['服务档位', task?.service_tier], ['权限', permissions],
+    ['输入 Token', tokenValue(usage?.input_tokens)], ['输出 Token', tokenValue(usage?.output_tokens)],
+    ['总 Token', tokenValue(usage?.total_tokens)], ['缓存读取 Token', tokenValue(usage?.cached_read_tokens)], ['缓存命中', cache],
     ['预计重置', quota?.reset_label],
   ]);
-  const progressSummary = running ? progress?.latest_stage_summary : null;
-  const eventSummary = event.result_preview || event.progress?.stage_summary || event.summary;
-  const currentSummary = result || progressSummary || (!task ? eventSummary : null);
-  const normalize = value => String(value ?? '').replace(/[\s*#`]/g, '');
-  const cleanEvent = normalize(eventSummary);
-  const repeatEvent = [currentSummary, active, task?.summary].some(value => normalize(value).includes(cleanEvent));
-  const sameDelivery = event.type === 'task.completed' && (result || output);
-  const metrics = mobileRows([
-    ['模型', task?.model], ['推理强度', task?.reasoning_effort], ['服务档位', task?.service_tier],
-    ['权限', task?.permission_mode], ['输入 Token', tokenValue(usage?.input_tokens)],
-    ['输出 Token', tokenValue(usage?.output_tokens)], ['总 Token', tokenValue(usage?.total_tokens)],
-    ['缓存读取 Token', tokenValue(usage?.cached_read_tokens)],
-    ['缓存命中', Number.isFinite(usage?.cache_hit_ratio) ? (usage.cache_hit_ratio * 100).toFixed(1) + '%' : null],
-    ['上下文占用 Token', tokenValue(context?.totalTokens ?? context?.total_tokens ?? context?.used_tokens ?? context?.used)],
-    ['上下文窗口 Token', tokenValue(context?.modelContextWindow ?? context?.model_context_window ?? context?.context_window ?? context?.size)],
-  ]);
-  const heading = result ? (task?.status === 'completed' ? '交付结果' : '已有输出')
-    : progressSummary ? '阶段进展' : '通知摘要';
-  return mobilePage(task?.title || (event.type === 'notification.test' ? '通知连通性测试' : event.task_title || 'ArvoBridge 通知详情'),
-    '<div class="toolbar">' + badge + '<a href="">刷新</a></div>' + timing +
-    (currentSummary ? '<section><h2>' + heading + '</h2>' + deliveryMarkdown(currentSummary) + '</section>' : '') +
-    (task && !repeatEvent && !sameDelivery ? disclosureBlock('发送时记录', eventSummary) : '') +
-    (!result && output ? '<details open><summary>执行输出</summary>' + deliveryMarkdown(output) + '</details>' : '') +
-    disclosureBlock('近期活动', activityText(activities)) +
-    disclosureBlock('改动文件', (task?.changed_files ?? []).slice(0, 60).join('\n')) +
-    (metrics !== '<dl></dl>' ? '<details><summary>模型与运行指标</summary>' + metrics + '</details>' : ''));
+  const history = task && event.type === 'task.progress' && !event.progress?.stage_unchanged && snapshot &&
+    ![stage, rawStage, result, output, active, task.summary].some(value => normal(value).includes(snapshot))
+    ? event.progress?.stage_summary : null;
+  const reading = running ? prose('阶段进展', stage) : prose(status === 'completed' ? '交付结果' : '已有成果', result);
+  const note = !task ? prose('通知内容', eventSummary) : '';
+  return mobilePage(title, metrics + (running ? contextMeter(task.context_usage) : '') +
+    (running && active ? `<div class="current-activity activity">${icon(live?.active_tool ? 'terminal' : 'activity')}<span>当前活动 · ${safe(active)}${live?.active_tool && live.label ? '<small class="muted">' + safe(live.label) + '</small>' : ''}</span></div>` : '') +
+    prose('原因', error, 'notice failed') + reading + note + activityList(activities) +
+    '<div class="disclosures">' + disclosure('阶段原文', rawStage && normal(rawStage) !== normal(stage) ? '<div class="prose">' + deliveryMarkdown(rawStage) + '</div>' : '') +
+    disclosure('原始输出', output && normal(result) !== normal(output) ? '<div class="prose">' + deliveryMarkdown(output) + '</div>' : '') +
+    disclosure('发送时进展', history ? '<div class="prose">' + deliveryMarkdown(history) + '</div>' : '') +
+    disclosure('改动文件', fileGroups(files), files.length ? String(files.length) : '') +
+    disclosure(task ? '模型与运行指标' : '通知详情', secondary + (task && !running ? contextMeter(task.context_usage) : '')) + '</div>' +
+    (Number.isFinite(event.at) ? `<p class="stamp muted">通知发送于 ${stamp(event.at, true)}</p>` : ''),
+  { agent: task?.agent ?? event.agent, status, label: task ? (states[status] ?? '任务通知') : '只读通知', refresh: true });
+}
+
+export function renderExpiredTicketHtml() {
+  return mobilePage('操作链接已失效', '<p class="content muted">该链接已超时、已处理，或服务已重启。可返回原对话查看任务状态。</p>', { label: '已结束' });
+}
+
+export function renderApprovalTicketHtml(record) {
+  const v = record.view;
+  const decisions = Array.isArray(v.available_decisions) ? v.available_decisions : ['approve', 'deny'];
+  const action = (id, title, css) => `<button type="submit" value="${id}" class="btn ${css}">${title}</button>`;
+  const alternatives = v.can_approve ? [
+    decisions.includes('approve_session') ? action('approve_session', '本会话同类放行', 'secondary') : '',
+    decisions.includes('approve_rule') ? action('approve_rule', '允许并记住规则', 'secondary') : '',
+  ].join('') : '';
+  const files = (v.files || []).map(f => [f.action, f.path, f.destination ? '→ ' + f.destination : ''].filter(Boolean).join(' ')).join('\n');
+  return mobilePage(v.task_title || 'Agent 操作确认', `<section class="content"><h2>请求确认的操作</h2>
+${rows([['操作', v.category], ['目标', v.target && v.target !== v.command ? v.target : null], ['权限范围', v.permissions]])}
+${v.command ? '<pre>' + safe(v.command) + '</pre>' : ''}${files ? '<pre>' + safe(files) + '</pre>' : ''}
+${prose('原因与影响', [v.reason, v.impact].filter(Boolean).join('\n\n'))}</section>
+<form><div class="actions">${v.can_approve && decisions.includes('approve') ? action('approve', '允许本次', 'primary') : ''}${action('deny', '拒绝', 'danger')}</div>
+${disclosure('更多授权选项', alternatives ? '<div class="actions">' + alternatives + '</div>' : '')}</form>
+${ticketMeta(record, '提交后可回原对话查看任务状态。')}
+<div class="disclosures">${disclosure('技术详情', rows([
+    ['对话', v.session_title !== v.task_title ? v.session_title : null], ['项目', v.project_name || v.project_id], ['工具', v.tool],
+    ['任务 ID', v.task_id], ['会话 ID', v.session_id], ['项目 ID', v.project_id !== v.project_name ? v.project_id : null], ['工作目录', v.cwd],
+  ]))}</div>`, { agent: v.agent, status:'input_required', label:'等待审批', script:ticketScript() });
 }
 
 export function renderQuestionTicketHtml(record) {
   const view = record.view;
   const fields = view.questions.map((q, index) => {
     const name = 'q' + index;
-    const choices = (q.options ?? []).map(o => `<label><input name="${name}" type="${q.multi_select ? 'checkbox' : 'radio'}" value="${escapeHtml(o.label)}">${escapeHtml(o.label)} ${escapeHtml(o.description)}</label>`).join('');
-    const text = !choices || q.is_other ? `<label>文本回答<textarea name="${name}_text" maxlength="4000"></textarea></label>` : '';
-    return `<fieldset data-id="${escapeHtml(q.id)}" data-name="${name}"><legend>${escapeHtml(q.question)}</legend>${choices}${text}</fieldset>`;
+    const choices = (q.options ?? []).map(o => `<label class="choice"><input name="${name}" type="${q.multi_select ? 'checkbox' : 'radio'}" value="${escapeHtml(o.label)}"><span>${safe(o.label)}${o.description ? '<small>' + safe(o.description) + '</small>' : ''}</span></label>`).join('');
+    const text = !choices || q.is_other ? `<label class="muted">${choices ? '或填写其他回答' : '文本回答'}<textarea name="${name}_text" maxlength="4000"></textarea></label>` : '';
+    return `<fieldset data-id="${escapeHtml(q.id)}" data-name="${name}"><legend>${safe(q.question)}</legend>${choices}${text}</fieldset>`;
   }).join('');
-  return mobilePage('回答 Agent 提问', mobileRows([
-    ['任务', view.task_title], ['Agent', view.agent], ['有效期', new Date(record.expires_at).toLocaleString('zh-CN')],
-  ]) + `<form>${fields}<button class="btn primary" type="submit">提交回答</button></form>
-<p id="status">此页仅限当前提问。也可回到原对话回答。</p>`, `<script>
-const form = document.querySelector('form');
-const button = form.querySelector('button');
-const statusEl = document.getElementById('status');
-form.onsubmit = async event => {
-  event.preventDefault();
-  const answers = Object.create(null);
-  const fields = new FormData(form);
-  for (const group of form.querySelectorAll('fieldset')) {
-    const text = fields.get(group.dataset.name + '_text');
-    answers[group.dataset.id] = text && text.trim() ? [text.trim()] : fields.getAll(group.dataset.name);
-    if (!answers[group.dataset.id].length) { statusEl.textContent = '请回答每一项。'; return; }
-  }
-  button.disabled = true;
-  try {
-    const res = await fetch(location.pathname, {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({answers})
-    });
-    if (res.ok) { statusEl.textContent = '回答已提交，请返回原对话确认任务状态。'; return; }
-    const data = await res.json().catch(() => ({}));
-    statusEl.textContent = res.status === 409 ? '提问已结束，请返回原对话。' : (data.error?.message || '提交失败');
-    if (res.status !== 409 && res.status !== 410) button.disabled = false;
-  } catch { statusEl.textContent = '结果未确认，请刷新或回原对话核对。'; }
-};
-</script>`);
+  return mobilePage(view.task_title || '回答 Agent 提问', `<section class="content"><form><h2>Agent 提问</h2>${fields}
+<div class="actions"><button class="btn primary" type="submit">提交回答</button></div></form>
+${ticketMeta(record, '也可回到原对话回答。')}</section>`,
+  { agent:view.agent, status:'input_required', label:'等待回答', script:ticketScript(true) });
 }

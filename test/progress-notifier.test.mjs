@@ -65,6 +65,11 @@ test('mobile notification text prioritizes the newest stage, final result and fa
   const latest = '最新阶段：已完成重启验证';
   const { stage_summary } = extractStageUpdate(intro + latest + '\n\n```text\n尚未结束的代码块');
   assert.ok(stage_summary.endsWith(latest));
+  const long = '本轮安装验证已完成，' + '正常读取配置并核对启动回执，'.repeat(14) + '所有断言均通过。';
+  const update = extractStageUpdate(long + '下一步：整理上线清单。');
+  assert.equal(update.stage_summary, long);
+  assert.equal(update.stage_detail, long + '下一步：整理上线清单。');
+  assert.equal(extractStageUpdate('I will check whether the tests completed.').stage_summary, null);
   const running = formatPushMessage({
     type: 'task.progress',
     task_title: '通知回归验证',

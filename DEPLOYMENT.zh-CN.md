@@ -17,7 +17,7 @@
 需要 Node.js 24+，以及至少一个已登录、能独立执行任务的本机 Agent（Codex、Antigravity、DeepSeek Harness 或已配置的 ACP Agent）。下面命令在源码目录执行。源码也可以从 [Release](https://github.com/arvoye/arvobridge/releases/latest) 下载。
 
 ```sh
-git clone --branch v0.5.0 https://github.com/arvoye/arvobridge.git
+git clone https://github.com/arvoye/arvobridge.git
 cd arvobridge
 npm ci
 npm run doctor
@@ -73,7 +73,7 @@ Cloudflare Named Tunnel、Tailscale Funnel 或自托管反代也可按要求配�
 
 ### 用一次真实任务验收
 
-客户端应能发现 **9 个工具**。先确认目标工作区和可用 Agent，再发一条真实任务，等本机 Agent 完成并核对返回结果。例如：
+客户端默认应能发现 **9 个工具**。[可选维护配置](./docs/DEPLOYMENT-ADVANCED.zh-CN.md#optional-bridge-maintenance)额外提供五项工具。先确认目标工作区和可用 Agent，再发一条真实任务，等本机 Agent 完成并核对返回结果。例如：
 
 > 请派发一个只读任务，让本机 Agent 在当前项目里读取 README 前几行。等任务完成后，告诉我项目目录和读到的内容。
 
@@ -81,13 +81,13 @@ Cloudflare Named Tunnel、Tailscale Funnel 或自托管反代也可按要求配�
 
 ## 4. 手机通知与审批（可选）
 
-以下为 main 上的 v0.5.1 开发版流程。稳定版请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
+以下流程适用于 v0.5.1。使用上一版时，请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
 
 在 [ntfy App](https://docs.ntfy.sh/subscribe/phone/) 订阅 `workbench`（或实际 `NTFY_TOPIC`），选择 **使用其他服务器**，填同一个 HTTPS 根地址。Access Token 用启动时显示的 `ntfy.token`；若 App 只提供用户名和密码，填 `workbench` 与该令牌。在 ChatGPT 里选择推荐设置，或用原生卡片、表格自选通知类别、进展模式和间隔。确认后再保存。发一条带明确标记的测试通知，全程无需运行 Agent。先确认手机收到并能点开测试详情，锁屏后可再发一次验证后台送达。
 
 推荐设置覆盖实际等待和开始、完成、失败、中断、权限审批、Agent 提问、20% 和 5% 额度、额度恢复、缓存异常，以及维护、恢复和持续故障。取消可按需开启。短暂排队只报开始。默认混合进展在实质阶段变化时发出，并每 5 分钟检查有无新进展。可选周期、事件、混合或关闭，间隔如 3、5、10、15 分钟，静默提醒与只读详情可单独调整。已保存偏好继续生效。
 
-普通详情链接最长 12 小时，记录提前清理后会失效。页面按需显示最新任务状态和发送时摘要，手动刷新即可。审批及受支持的非秘密提问使用短时一次性链接，通常为 15 分钟，以页面实际剩余时间为准。文件链接显示票据实际有效期。
+普通详情链接最长 12 小时，记录提前清理后会失效。手动刷新可查看最新状态、活动和交付。文件路径、原文和可用指标可按需展开。有独立的发送时进展时，也可回看。审批及受支持的非秘密提问使用短时一次性链接，通常为 15 分钟，以页面实际剩余时间为准。文件链接显示票据实际有效期。
 
 使用已认证的私有 ntfy。Android 检查即时订阅、系统通知、后台联网和省电限制。iOS 若需要即时锁屏推送，见[进阶配置](./docs/DEPLOYMENT-ADVANCED.zh-CN.md#phone-details)。
 
