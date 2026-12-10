@@ -90,6 +90,7 @@ test('server validates workspace attachments, supports multi-agent parallel coun
   writeFileSync(outside, 'outside workspace', 'utf8');
 
   const app = createWorkbenchServer({
+    archivedFeatures: true,
     port: 0,
     bind: '127.0.0.1',
     stateDir: join(dir, 'state'),

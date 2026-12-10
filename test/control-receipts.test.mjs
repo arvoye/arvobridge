@@ -35,7 +35,7 @@ test('project notification override stays scoped to the requested Agent', async 
 });
 
 test('host instructions cover structured actions and progressive polling', () => {
-  for (const term of ['control_receipt','已取消','待办','结构化操作默认','delta','渐进式披露','completed_and_errors']) {
+  for (const term of ['control_receipt','已取消','待办','结构化操作默认','after_seq','渐进式披露','completed_and_errors']) {
     assert.ok(WORKBENCH_BRIDGE_INSTRUCTIONS.includes(term),term);
   }
 });

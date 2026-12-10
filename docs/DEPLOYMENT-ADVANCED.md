@@ -115,6 +115,8 @@ The gateway does not print per-request logs. Diagnose issues using client error 
 
 ## Optional add-ons: web adapters and Python extractors
 
+Browser execution agents and automatic Council are archived and disabled by default. Existing history and implementation are retained. To restore them, set `WORKBENCH_ARCHIVED_FEATURES=1` on both the execution service and gateway before an approved restart, then refresh the host's tool schema. Native local dispatch, parallel tasks, session continuation and handoffs are available by default.
+
 <a id="optional-experimental-web-adapters"></a>
 
 ### Optional experimental web adapters (ChatGPT / Gemini)
@@ -141,4 +143,16 @@ Compare the sender status, the receiver's /v1/health, the phone’s current subs
 
 ## Conversation receipts
 
-ArvoBridge supplies structured receipts for live steering and queued instructions. In a compatible host, the instructions prefer compact native cards or tables for dispatch, task controls, settings and to-dos. A queue receipt confirms acceptance into the queue. Progress comes from task state and poll deltas. The chat host decides how to render those fields.
+For progress, save the returned `next_seq` and send it as `after_seq` on the next poll. The current snapshot can change even when the event page is empty.
+
+ArvoBridge supplies structured receipts for live steering and queued instructions. In a compatible host, the instructions prefer compact native cards or tables for dispatch, task controls, settings and to-dos. A queue receipt confirms acceptance into the queue. The chat host decides how to render those fields.
+
+## Independent maintenance and Gemini
+
+For a trusted local Windows host, Coding Tools MCP can run on demand via stdio. Use the existing Windows controller for service status and startup.
+
+    uvx --from coding-tools-mcp==0.5.0 coding-tools-mcp --stdio --workspace "C:\path\to\arvobridge" --permission-mode safe
+
+Local stdio stays available independently of the daemon and gateway. Remote access through a shared gateway depends on that gateway. Windows safe mode enforces command policy without an OS filesystem sandbox.
+
+For Gemini planning, try the existing authenticated HTTPS MCP endpoint in Developer Mode. Check initialization, static schemas and a read-only status call before dispatch. Account access, OAuth and rendering need client verification. [Gemini Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode)

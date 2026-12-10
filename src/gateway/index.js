@@ -119,7 +119,10 @@ export async function startStandaloneGateway({
     baseUrl: workbenchBaseUrl,
     tokenFile: workbenchTokenFile,
   });
-  const mcpBridge = createWorkbenchBridge(upstreamClient, { publicBaseUrl: cleanPublicBase });
+  const mcpBridge = createWorkbenchBridge(upstreamClient, {
+    publicBaseUrl: cleanPublicBase,
+    archivedFeatures: env.WORKBENCH_ARCHIVED_FEATURES === '1',
+  });
   const mcpNodeHandler = toNodeHandler(mcpBridge);
 
   const ticketProxy = enableTickets

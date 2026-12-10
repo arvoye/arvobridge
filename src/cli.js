@@ -116,6 +116,7 @@ export async function startFullStack(env = process.env) {
     manualApproval,
     publicBaseUrl,
     pushEnv,
+    archivedFeatures: env.WORKBENCH_ARCHIVED_FEATURES === '1',
     deferStartupNotifications: true,
   });
 

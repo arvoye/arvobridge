@@ -272,7 +272,19 @@ test('HTTP handoff, cwd, persistent idempotency, JSON/SSE replay and bounded res
   assert.deepEqual(JSON.parse((await until(configured.task_id, 'completed')).result.text), { model, effort: '' });
 });
 
+test('archived browser reads and automatic Council are disabled by default', async t => {
+  setEnv(t, 'WORKBENCH_ARCHIVED_FEATURES', undefined);
+  const { json } = await service(t);
+  assert.equal((await json('/health')).runtime_metrics.archived_features_enabled, false);
+  assert.equal((await json('/web/conversations', { expected: 403 })).error.code, 'ARCHIVED_FEATURE');
+  assert.equal((await json('/web/council', { payload: {}, expected: 403 })).error.code, 'ARCHIVED_FEATURE');
+  assert.equal((await json('/sessions/import', { payload: {
+    agent: 'gemini', conversation_url: 'https://gemini.google.com/app/example',
+  }, expected: 403 })).error.code, 'ARCHIVED_FEATURE');
+});
+
 test('browser conversation imports reject unrelated URLs before opening Chrome', async t => {
+  setEnv(t, 'WORKBENCH_ARCHIVED_FEATURES', '1');
   const { json } = await service(t);
   for (const conversation_url of ['https://gemini.google.com/share/abc', 'https://chatgpt.com/c/abc']) {
     const result = await json('/sessions/import', { payload: { agent: 'gemini', conversation_url }, expected: 400 });

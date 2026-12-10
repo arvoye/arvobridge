@@ -260,7 +260,7 @@ function compactTaskView(task, full = false, { inboxList = false } = {}) {
       out.progress = stripEmpty({
         elapsed_ms: out.progress.elapsed_ms,
         liveness: out.progress.liveness?.state ?? out.progress.liveness,
-        stage_summary: out.progress.stage_summary,
+        stage_summary: out.progress.latest_stage_summary ?? out.progress.stage_summary,
         last_activity_at: out.progress.last_activity_at,
       });
       delete out.context_observability;
@@ -626,11 +626,11 @@ export const tools = {
     },
   },
   workbench_poll: {
-    description: '用 task_id 查单任务、网页产物、增量进展（自动附带距上次查询的 delta），用 council_id 查会诊成员及综合结果，省略两者查看全局收件箱。',
+    description: '用 task_id 查单任务、网页产物、增量进展（传入 after_seq 可按自己的游标读取），用 council_id 查会诊成员及综合结果，省略两者查看全局收件箱。',
     inputSchema: z.strictObject({
       task_id: id.optional(),
       council_id: id.optional(),
-      after_seq: afterSeq,
+      after_seq: z.number().int().nonnegative().optional(),
       since_event_id: z.number().int().nonnegative().optional().describe('收件箱增量游标；无新事件且无活跃任务时仅返回极简摘要。'),
       limit: z.number().int().min(1).max(100).default(20),
       max_chars: maxChars,
@@ -674,8 +674,12 @@ export const tools = {
           }
         }
         const inboxOut = enrichPublicLinks(inbox, ctx?.publicBaseUrl);
-        const inboxDelta = ctx?.pollDelta?.observeInbox?.(inboxOut);
-        return inboxDelta ? { ...inboxOut, ...inboxDelta } : inboxOut;
+        return { ...inboxOut, attention_summary: {
+          running_count: inbox.running?.length ?? 0,
+          queued_count: inbox.queued?.length ?? 0,
+          needs_attention_count: (inbox.pending_approvals?.length ?? 0) + (inbox.pending_questions?.length ?? 0),
+          recent_completed_count: inbox.recent_completed_total ?? inbox.recent_completed?.length ?? 0,
+        } };
       }
       const query = { output_limit: max_chars, output_offset, ...(mark_read ? { user_read: 1 } : {}) };
       const path = taskPath(task_id);
@@ -691,8 +695,10 @@ export const tools = {
         compactTaskView({ ...task, events, next_seq, has_more, result: resultWindow(task.result, output_offset, max_chars) }, full),
         ctx?.publicBaseUrl,
       );
-      const delta = ctx?.pollDelta?.observeTask?.(task_id, compacted);
-      return delta ? { ...compacted, delta } : compacted;
+      // Sequence belongs to the caller. An empty event page does not rule out a changed snapshot.
+      return after_seq !== undefined && events?.length
+        ? { ...compacted, delta: { has_changes: true, new_events_count: events.length } }
+        : compacted;
     },
   },
   workbench_control: {
@@ -1261,3 +1267,34 @@ export const tools = {
     },
   },
 };
+
+// Keep legacy implementation available to explicitly opted-in deployments.
+export function activeTools(definitions) {
+  const { workbench_dispatch: dispatch, workbench_poll: poll, workbench_sessions: sessions } = definitions;
+  const localAgent = z.enum(['dsh', 'agy', 'codex']).optional();
+  return {
+    ...definitions,
+    workbench_dispatch: {
+      ...dispatch,
+      description: '向本机 Coding Agent 派发任务，支持原生会话接续、跨 Agent 交接与多个独立任务。',
+      inputSchema: dispatch.inputSchema.omit({
+        members: true, synthesize_by: true, web_mode: true, research_plan_approval: true,
+      }).extend({ action: z.literal('dispatch').optional(), agent: localAgent }),
+    },
+    workbench_sessions: {
+      ...sessions,
+      description: '管理本机 Coding Agent 会话，支持原生导入、续接、分支和配置。',
+      inputSchema: sessions.inputSchema.omit({
+        conversation_url: true, conversation_id: true, hydrate: true, save_to_workspace: true, download_artifacts: true,
+      }).extend({
+        action: z.enum(['list', 'read', 'import', 'compact', 'fork', 'configure']),
+        agent: localAgent,
+      }),
+    },
+    workbench_poll: {
+      ...poll,
+      description: '查看任务快照、按游标读取事件，或查看全局收件箱。',
+      inputSchema: poll.inputSchema.omit({ council_id: true }),
+    },
+  };
+}

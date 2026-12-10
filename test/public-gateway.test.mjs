@@ -344,13 +344,14 @@ test('standalone gateway enforces CORS/Host/auth, exposes MCP Events, supports s
   assert.match(svgDlRes.headers['content-security-policy'] || '', /\bsandbox\b/);
   assert.equal(createHash('sha256').update(svgDlRes.raw).digest('hex'), svgHash);
 
-  // 9. Inbox poll returns attention_summary and subsequent poll reports delta.has_changes = false
+  // 9. Inbox poll returns attention_summary and subsequent poll remains a complete snapshot
   const inbox1 = await postMcp('tools/call', { name: 'workbench_poll', arguments: {} });
   const inbox1Data = JSON.parse(/^data: (.+)$/m.exec(inbox1.body)?.[1] ?? inbox1.body).result.structuredContent;
   assert.equal(inbox1Data.attention_summary?.running_count, 0);
   const inbox2 = await postMcp('tools/call', { name: 'workbench_poll', arguments: {} });
   const inbox2Data = JSON.parse(/^data: (.+)$/m.exec(inbox2.body)?.[1] ?? inbox2.body).result.structuredContent;
-  assert.equal(inbox2Data.delta?.has_changes, false);
+  assert.equal(inbox2Data.delta, undefined);
+  assert.deepEqual(inbox2Data.attention_summary, inbox1Data.attention_summary);
 });
 
 test('standalone gateway publishes MCP refresh recovery notice only when gateway-restart-pending marker exists', async t => {

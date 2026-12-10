@@ -77,25 +77,41 @@ export class ApprovalTicketStore {
 }
 
 const BASE_STYLES = `
-  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #e2e8f0; }
-  main { max-width: 640px; margin: 0 auto; background: #1e293b; border-radius: 14px; padding: 18px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
-  h1 { font-size: 18px; margin: 0 0 12px; }
-  dl { display: grid; grid-template-columns: 80px 1fr; gap: 6px 10px; font-size: 14px; margin: 0 0 12px; }
-  dt { color: #94a3b8; }
-  dd { margin: 0; overflow-wrap: anywhere; word-break: break-word; line-height: 1.5; }
-  pre { background: #020617; color: #38bdf8; padding: 12px; border-radius: 8px; overflow-x: auto; max-height: 52vh; overflow-y: auto; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-  .meta { font-size: 13px; color: #fbbf24; margin: 10px 0 14px; }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-left: 6px; vertical-align: middle; background: #334155; color: #cbd5e1; }
-  details { margin-top: 14px; background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; }
-  summary { cursor: pointer; font-size: 13px; color: #94a3b8; user-select: none; }
-  details dl { margin-top: 10px; margin-bottom: 0; font-size: 12px; }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-  .btn { flex: 1 1 130px; border: 0; border-radius: 10px; padding: 12px 14px; font-size: 15px; font-weight: 600; cursor: pointer; }
-  .primary { background: #16a34a; color: #fff; }
-  .secondary { background: #2563eb; color: #fff; }
-  .danger { background: #dc2626; color: #fff; }
-  .btn:disabled { opacity: .45; cursor: not-allowed; }
-  #status { margin-top: 14px; font-size: 14px; color: #cbd5e1; }
+  :root { color-scheme: light dark; --page:#fff; --surface:#f7f7f8; --text:#202123; --muted:#62646a; --line:#e3e3e7; --accent:#25262a; --on-accent:#fff; --success:#146646; --success-bg:#e8f5ed; --warning:#795500; --warning-bg:#fcf2d9; --danger:#9b3033; --danger-bg:#fbebeb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --page:#212121; --surface:#2c2c2c; --text:#f2f2f2; --muted:#b6b6bc; --line:#424247; --accent:#f1f1f3; --on-accent:#232325; --success:#9bdcba; --success-bg:#223c30; --warning:#f2d08a; --warning-bg:#413720; --danger:#ffb4b5; --danger-bg:#482e31; }
+  }
+  *, *::before, *::after { box-sizing:border-box; }
+  body { font:15px/1.55 system-ui,-apple-system,sans-serif; margin:0; padding:clamp(16px,5vw,32px); background:var(--page); color:var(--text); }
+  main { max-width:600px; margin:0 auto; min-width:0; }
+  h1 { font-size:clamp(23px,6vw,30px); line-height:1.2; letter-spacing:-.025em; margin:0 0 16px; overflow-wrap:anywhere; }
+  h2 { font-size:17px; margin:0 0 10px; }
+  h3 { font-size:15px; margin:12px 0 5px; }
+  dl { display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:6px 16px; font-size:13px; margin:0 0 12px; }
+  dt, .meta, #status { color:var(--muted); }
+  dd { margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+  section { border:1px solid var(--line); border-radius:16px; padding:16px; margin:16px 0; overflow-wrap:anywhere; }
+  section p, section ul, section ol { margin:0 0 8px; }
+  section > :last-child { margin-bottom:0; }
+  ul, ol { padding-inline-start:22px; }
+  pre { padding:12px; background:var(--surface); border-radius:8px; overflow:auto; max-height:42vh; font:13px/1.55 ui-monospace,monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+  code { font-family:ui-monospace,monospace; }
+  .badge { display:inline-block; border-radius:999px; padding:3px 9px; font-size:12px; font-weight:650; background:var(--surface); color:var(--text); }
+  .badge.completed { color:var(--success); background:var(--success-bg); }
+  .badge.queued,.badge.input_required,.badge.unknown { color:var(--warning); background:var(--warning-bg); }
+  .badge.failed { color:var(--danger); background:var(--danger-bg); }
+  .toolbar { display:flex; align-items:center; justify-content:space-between; margin:0 0 10px; color:var(--muted); font-size:13px; }
+  .toolbar a { color:var(--text); padding:7px 10px; border:1px solid var(--line); border-radius:8px; text-decoration:none; }
+  details { border-top:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere; }
+  details dl { margin:10px 0 0; }
+  summary { cursor:pointer; font-weight:600; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .btn { flex:1 1 125px; min-height:44px; border:0; border-radius:10px; padding:10px 14px; font:inherit; font-weight:650; cursor:pointer; }
+  .primary { background:var(--accent); color:var(--on-accent); }
+  .secondary { background:var(--surface); color:var(--text); }
+  .danger { background:var(--danger-bg); color:var(--danger); }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  a:focus-visible, button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 `;
 
 export function renderExpiredTicketHtml() {
@@ -110,7 +126,7 @@ export function renderExpiredTicketHtml() {
 <body>
 <main>
   <h1>审批链接已失效 <span class="badge">已结束</span></h1>
-  <p style="font-size:14px;line-height:1.6;color:#cbd5e1">该一次性权限审批链接已超时、已处理完成，或所在服务已重启。无需重复操作，可返回原对话继续协作。</p>
+  <p style="font-size:14px;line-height:1.6;color:var(--muted)">该一次性权限审批链接已超时、已处理完成，或所在服务已重启。无需重复操作，可返回原对话继续协作。</p>
 </main>
 </body>
 </html>`;
@@ -156,7 +172,8 @@ export function renderApprovalTicketHtml(record) {
 </head>
 <body>
 <main>
-  <h1>Agent 操作确认（一次性链接）</h1>
+  <h1>Agent 操作确认</h1>
+  <p class="meta"><span class="badge input_required">等待审批</span> · 一次性链接</p>
   <dl>
     ${rows.map(([k, val]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(val)}</dd>`).join('\n    ')}
   </dl>
@@ -215,9 +232,9 @@ function mobilePage(title, body, script = '') {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>${BASE_STYLES}
-  a { color: #7dd3fc; }
-  textarea, select { display: block; box-sizing: border-box; width: 100%; margin: 8px 0; padding: 8px; color: inherit; background: #0f172a; }
-  fieldset { border: 1px solid #334155; margin: 12px 0; min-width: 0; }
+  a { color: var(--text); }
+  textarea, select { display: block; box-sizing: border-box; width: 100%; margin: 8px 0; padding: 8px; color: inherit; background: var(--surface); }
+  fieldset { border: 1px solid var(--line); margin: 12px 0; min-width: 0; }
   label { display: block; margin: 8px 0; }
   legend { overflow-wrap: anywhere; }
 </style></head><body><main><h1>${escapeHtml(title)}</h1>${body}</main>${script}</body></html>`;
@@ -237,38 +254,120 @@ function disclosureBlock(title, value) {
   return value ? `<details><summary>${escapeHtml(title)}</summary><pre>${escapeHtml(redactSecrets(String(value)))}</pre></details>` : '';
 }
 
+// Render a small read-only Markdown subset. Escape all text before adding markup.
+function deliveryMarkdown(text) {
+  const inline = line => escapeHtml(line)
+    .replace(/(?:`)([^`\n]+)(?:`)|\*\*([^*\n]+)\*\*/g, (_, code, strong) =>
+      code ? '<code>' + code + '</code>' : '<strong>' + strong + '</strong>')
+    .replace(/\[([^\]\n]+)\]\(((?:https:\/\/)[^\s()<>]+)\)/gi,
+      '<a href="$2" rel="noreferrer noopener">$1</a>')
+    .replace(/\[([^\]\n]+)\]\([^\n()]*\)/g, '$1');
+  return redactSecrets(text).trim().split(/\n\s*\n|(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*(?=\n|$))/m)
+    .filter(block => block?.trim()).map(block => {
+      const value = block.trim();
+      if (value.startsWith('```')) {
+        return '<pre><code>' + escapeHtml(value.replace(/^```[^\n]*\n?/, '').replace(/\n```$/, '')) + '</code></pre>';
+      }
+      const lines = value.split('\n');
+      const rendered = [];
+      for (let index = 0; index < lines.length;) {
+        const heading = /^#{1,6}\s+(.+)$/.exec(lines[index]);
+        const list = /^([-*+]|\d+[.)])\s+/.exec(lines[index]);
+        if (heading) {
+          rendered.push('<h3>' + inline(heading[1]) + '</h3>');
+          index++;
+        } else if (list) {
+          const ordered = /^\d/.test(list[1]);
+          const rule = ordered ? /^\d+[.)]\s+/ : /^[-*+]\s+/;
+          const tag = ordered ? 'ol' : 'ul';
+          const items = [];
+          while (index < lines.length && rule.test(lines[index])) {
+            items.push('<li>' + inline(lines[index++].replace(rule, '')) + '</li>');
+          }
+          rendered.push('<' + tag + '>' + items.join('') + '</' + tag + '>');
+        } else {
+          rendered.push('<p>' + inline(lines[index++]) + '</p>');
+        }
+      }
+      return rendered.join('');
+    }).join('');
+}
+
+function elapsedTime(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const seconds = Math.floor(ms / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return (hours ? hours + ' 小时 ' : '') + (minutes ? minutes + ' 分 ' : '') + seconds % 60 + ' 秒';
+}
+
+function activityText(activities) {
+  const groups = [];
+  for (const { summary, at } of activities) {
+    if (!summary) continue;
+    const last = groups.at(-1);
+    if (last?.summary === summary) {
+      last.count++;
+      last.at = at;
+    } else groups.push({ summary, at, count: 1 });
+  }
+  return groups.slice(-8).map(({ summary, at, count }) => [
+    Number.isFinite(at) ? new Date(at).toLocaleTimeString('zh-CN') : null,
+    summary + (count > 1 ? ' × ' + count : ''),
+  ].filter(Boolean).join('  ')).join('\n');
+}
+
+const tokenValue = value => Number.isFinite(value) ? value.toLocaleString('zh-CN') : null;
+
 export function renderNotificationDetailHtml(detail) {
   if (!detail) return mobilePage('通知已过期', '<p>记录已过期或已从通知历史清理，请返回原对话查看最新状态。</p>');
-  const { event, task, result, activities = [] } = detail;
+  const { event, task, result, output, activities = [] } = detail;
   const progress = task?.progress;
-  const output = result || progress?.latest_stage_summary;
   const usage = task?.usage_summary;
+  const context = task?.context_usage;
   const duration = task?.elapsed_ms ?? event.duration_ms;
-  const active = task?.finished_at ? null : progress?.liveness?.active_tool || progress?.latest_tool;
+  const running = task && !task.finished_at && ['running', 'queued', 'input_required'].includes(task.status);
+  const active = running ? progress?.liveness?.active_tool || progress?.latest_tool || progress?.liveness?.label || task.summary : null;
   const quota = event.quota;
-  const rows = mobileRows([
-    ['通知时间', new Date(event.at).toLocaleString('zh-CN')],
-    ['状态', task?.error?.code === 'OUTCOME_UNKNOWN' ? '中断 · 结果待核对' : displayState[task?.status ?? event.status]],
+  const status = task?.error?.code === 'OUTCOME_UNKNOWN' ? 'unknown' : task?.status ?? event.status;
+  const statusText = task?.error?.code === 'OUTCOME_UNKNOWN' ? '中断 · 结果待核对' : displayState[status];
+  const badge = statusText ? '<span class="badge ' + escapeHtml(status) + '">' + statusText + '</span>' : '只读通知';
+  const timing = mobileRows([
     ['Agent', task?.agent ?? event.agent],
-    ['运行耗时', Number.isFinite(duration) ? Math.floor(duration / 1000) + ' 秒' : null],
+    ['运行耗时', elapsedTime(duration)],
+    ['通知时间', new Date(event.at).toLocaleString('zh-CN')],
     ['原因', task?.error?.message ?? event.error],
-    ['最新成果', output?.slice(0, 400) || (task?.finished_at ? task.summary : null)],
-    ['当前活动', active || (task?.finished_at ? null : progress?.liveness?.label || task?.summary)],
+    ['当前活动', active],
     ['额度窗口', quota?.label],
     ['采样剩余', Number.isFinite(quota?.remaining_percent) ? quota.remaining_percent + '%' : null],
     ['预计重置', quota?.reset_label],
   ]);
+  const progressSummary = running ? progress?.latest_stage_summary : null;
+  const eventSummary = event.result_preview || event.progress?.stage_summary || event.summary;
+  const currentSummary = result || progressSummary || (!task ? eventSummary : null);
+  const normalize = value => String(value ?? '').replace(/[\s*#`]/g, '');
+  const cleanEvent = normalize(eventSummary);
+  const repeatEvent = [currentSummary, active, task?.summary].some(value => normalize(value).includes(cleanEvent));
+  const sameDelivery = event.type === 'task.completed' && (result || output);
+  const metrics = mobileRows([
+    ['模型', task?.model], ['推理强度', task?.reasoning_effort], ['服务档位', task?.service_tier],
+    ['权限', task?.permission_mode], ['输入 Token', tokenValue(usage?.input_tokens)],
+    ['输出 Token', tokenValue(usage?.output_tokens)], ['总 Token', tokenValue(usage?.total_tokens)],
+    ['缓存读取 Token', tokenValue(usage?.cached_read_tokens)],
+    ['缓存命中', Number.isFinite(usage?.cache_hit_ratio) ? (usage.cache_hit_ratio * 100).toFixed(1) + '%' : null],
+    ['上下文占用 Token', tokenValue(context?.totalTokens ?? context?.total_tokens ?? context?.used_tokens ?? context?.used)],
+    ['上下文窗口 Token', tokenValue(context?.modelContextWindow ?? context?.model_context_window ?? context?.context_window ?? context?.size)],
+  ]);
+  const heading = result ? (task?.status === 'completed' ? '交付结果' : '已有输出')
+    : progressSummary ? '阶段进展' : '通知摘要';
   return mobilePage(task?.title || (event.type === 'notification.test' ? '通知连通性测试' : event.task_title || 'ArvoBridge 通知详情'),
-    rows + '<p><a href="">刷新</a> · 只读</p>' +
-    disclosureBlock('发送时摘要', event.result_preview || event.progress?.stage_summary || event.summary) +
-    disclosureBlock('交付摘要', result) +
-    disclosureBlock('近期活动', activities.map(a => a.summary).filter(Boolean).join('\n')) +
+    '<div class="toolbar">' + badge + '<a href="">刷新</a></div>' + timing +
+    (currentSummary ? '<section><h2>' + heading + '</h2>' + deliveryMarkdown(currentSummary) + '</section>' : '') +
+    (task && !repeatEvent && !sameDelivery ? disclosureBlock('发送时记录', eventSummary) : '') +
+    (!result && output ? '<details open><summary>执行输出</summary>' + deliveryMarkdown(output) + '</details>' : '') +
+    disclosureBlock('近期活动', activityText(activities)) +
     disclosureBlock('改动文件', (task?.changed_files ?? []).slice(0, 60).join('\n')) +
-    disclosureBlock('模型与运行指标', task ? [
-      task.model, task.reasoning_effort, task.service_tier, task.permission_mode,
-      usage ? JSON.stringify(usage, null, 2) : null,
-      task.context_usage ? JSON.stringify(task.context_usage, null, 2) : null,
-    ].filter(Boolean).join('\n') : null));
+    (metrics !== '<dl></dl>' ? '<details><summary>模型与运行指标</summary>' + metrics + '</details>' : ''));
 }
 
 export function renderQuestionTicketHtml(record) {

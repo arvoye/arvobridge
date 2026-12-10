@@ -207,6 +207,7 @@ function streamEvents(response, workbench, job, after, limit, streams) {
 }
 
 export function createWorkbenchServer(options = {}) {
+  const archivedFeatures = options.archivedFeatures ?? (process.env.WORKBENCH_ARCHIVED_FEATURES === '1');
   const stateDir = stateDirectory(options.stateDir);
   const cwd = resolve(options.cwd || process.env.WORKBENCH_CWD || process.cwd());
   const bind = options.bind || process.env.WORKBENCH_BIND || '127.0.0.1';
@@ -227,7 +228,7 @@ export function createWorkbenchServer(options = {}) {
       throw new Error('WORKBENCH_APPROVAL_KEY_SHA256 must be a SHA-256 digest of a separate operator key');
     }
     workbench = new Workbench(stateDir, cwd, custom, { manualApproval: operatorDigest ? true : options.manualApproval,
-      strictOperator: Boolean(operatorDigest),
+      strictOperator: Boolean(operatorDigest), archivedFeatures,
       publicBaseUrl: options.publicBaseUrl,
       pushEnv: options.pushEnv,
       pushFetch: options.pushFetch,
@@ -604,12 +605,14 @@ export function createWorkbenchServer(options = {}) {
         const tid = /^\/api\/files\/tickets\/([a-f0-9]{8,64})$/.exec(path)[1];
         value = workbench.getFileTicketStatus(tid);
       } else if (path === '/api/web/conversations') {
+        if (!archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
         requireMethod(request, response, 'GET');
         value = await workbench.listWebConversations({
           provider: query.get('provider') || 'all',
           limit: integer(query, 'limit', 25, 1, 100),
         });
       } else if (path === '/api/web/conversations/read') {
+        if (!archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
         requireMethod(request, response, 'POST');
         const input = await jsonBody(request);
         value = await workbench.readWebConversation({
@@ -621,6 +624,7 @@ export function createWorkbenchServer(options = {}) {
           downloadArtifacts: Boolean(input.download_artifacts),
         });
       } else if (path === '/api/web/council') {
+        if (request.method === 'POST' && !archivedFeatures) throw new RequestError('自动会诊已归档', 403, 'ARCHIVED_FEATURE');
         requireMethod(request, response, 'GET', 'POST');
         if (request.method === 'GET') {
           value = { councils: councils.list(integer(query, 'limit', 20, 1, 50)) };

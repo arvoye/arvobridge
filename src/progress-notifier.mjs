@@ -243,7 +243,7 @@ export function extractStageUpdate(answerText) {
     .map(p => p.replace(/^\s*(?:[#>*\-]+\s*)/gm, '').replace(/`+/g, '').replace(/\*\*+/g, '').replace(/\s+/g, ' ').trim())
     .filter(p => p.length >= 10 && !/^\{[\s\S]*\}$/.test(p));
   if (!paragraphs.length) return { stage_summary: null, next_step: null };
-  const latest = [...paragraphs].reverse().find(p => !/^(?:计划[：:]|接下来[：:]|下一步[：:]|我会先|我将|我先|I(?:'ll| will)\b|Plan[：:]|Next steps?[：:])/i.test(p)
+  const latest = [...paragraphs].reverse().find(p => !/^(?:(?:计划|Plan)(?=[：:\s]|$)|接下来[：:]|下一步[：:]|我会先|我将|我先|I(?:'ll| will)\b|Plan[：:]|Next steps?[：:])/i.test(p)
     || /(?:已完成|已验证|已修复|\bcompleted\b|\bverified\b|\bfixed\b)/i.test(p));
   if (!latest) return { stage_summary: null, next_step: null };
   // Streaming replies can append several stages to a single paragraph.
@@ -265,24 +265,23 @@ export function extractStageUpdate(answerText) {
  * - Long answers prefer the final explicit conclusion/summary heading section if it fits cleanly,
  *   otherwise fall back to a paragraph-aligned tail slice so the opening preamble never hides the final result.
  */
-export function extractFinalConclusion(answerText, maxLen = 6000) {
+export function extractFinalConclusion(answerText, maxLen = 6000, { explicitOnly = false } = {}) {
   if (typeof answerText !== 'string') return '';
   const trimmed = answerText.trim();
   if (!trimmed) return '';
-  if (trimmed.length <= maxLen) return trimmed;
-
-  const headingRe = /(?:^|\n)(?:#{1,4}\s*|\*{2})?(?:最终结论|结论先行|结论|总结|最终结果|验收结论|交付汇总|完成汇总|Summary|Final Conclusion|Conclusion|Result)(?:\*{2})?[：:\s]*/gi;
+  const headingRe = /^(?:#{1,6}[ \t]*|\*\*)?(?:最终结论|结论|总结|最终结果|验收结论|交付汇总|完成汇总|Summary|Final Conclusion|Conclusion|Results?)(?:\*\*)?(?=[ \t]*[：:]|[ \t]*$)/gim;
   let lastMatchIdx = -1;
   for (const m of trimmed.matchAll(headingRe)) {
-    const start = m.index + (m[0].startsWith('\n') ? 1 : 0);
-    const remaining = trimmed.length - start;
-    if (remaining >= Math.min(80, Math.floor(maxLen * 0.25)) && remaining <= maxLen) {
-      lastMatchIdx = start;
-    }
+    const start = m.index;
+    lastMatchIdx = start;
   }
-  if (lastMatchIdx > 0) {
-    return trimmed.slice(lastMatchIdx).trim();
+  if (lastMatchIdx >= 0) {
+    const section = trimmed.slice(lastMatchIdx).trim();
+    return section.length > maxLen ? section.slice(0, maxLen - 1).trimEnd() + '…' : section;
   }
+  if (explicitOnly) return '';
+
+  if (trimmed.length <= maxLen) return trimmed;
 
   const prefix = '…（前文已省略）\n';
   const budget = Math.max(60, maxLen - prefix.length);

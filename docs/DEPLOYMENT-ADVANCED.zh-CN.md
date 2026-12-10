@@ -115,6 +115,8 @@ curl -i -X POST https://your-assigned-name.ngrok-free.app/mcp/workbench-bridge
 
 ## 可选扩展：网页 Agent 适配器与 Python 提取器
 
+网页执行 Agent 和自动 Council 已归档，默认关闭。保留历史和实现。确需恢复时，在执行服务和网关同时设置 `WORKBENCH_ARCHIVED_FEATURES=1`，获准重启后刷新宿主工具定义。本机原生 Agent、普通并行派发、续接和交接默认可用。
+
 ### ChatGPT / Gemini 网页适配器（实验性）
 
 这项能力通过浏览器自动化复用本机已登录的 ChatGPT 或 Gemini 网页会话，与[简明部署](../DEPLOYMENT.zh-CN.md#chatgpt-oauth)里的 ChatGPT 自定义 MCP 接入方向相反。它直接操作网页而非官方 API，可用性会随页面改动、风控策略和平台条款变化；如果部署中额外经过了反向代理，请一并评估代理路径与相关服务条款。不开启该功能时，本机 Agent 调度完全独立运行。
@@ -139,4 +141,16 @@ v0.5.1 开发版最多保留 64 条待投递的重要 ntfy 通知，最长 12 �
 
 ## 对话回执
 
-ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时，派发、控制、设置与待办默认使用简洁原生卡片或表格。排队表示已接受等待执行，后续进展以任务状态与增量为准。实际渲染由对话宿主决定。
+查询进度时，保存 `next_seq` 并在下一次查询作为 `after_seq` 传入。事件页为空时也应查看当前任务快照。
+
+ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时，派发、控制、设置与待办默认使用简洁原生卡片或表格。排队表示已接受等待执行。实际渲染由对话宿主决定。
+
+## 独立维护与 Gemini
+
+可信本机 Windows 宿主可按需通过 stdio 启动 Coding Tools MCP。服务状态与启动沿用现有 Windows 控制脚本。
+
+    uvx --from coding-tools-mcp==0.5.0 coding-tools-mcp --stdio --workspace "C:\path\to\arvobridge" --permission-mode safe
+
+本机 stdio 独立于执行服务和网关。远程接入若共用网关，仍取决于该网关能否访问。Windows safe 模式执行命令策略，没有操作系统级文件系统沙箱。
+
+使用 Gemini 规划时，可先在 Developer Mode 接入现有已认证的 HTTPS MCP 端点。派发前核对初始化、固定工具定义和只读状态。账号、OAuth 和界面渲染需要客户端验收。[Gemini Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode)

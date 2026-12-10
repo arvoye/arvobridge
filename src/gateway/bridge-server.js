@@ -1,9 +1,10 @@
+import { activeTools } from './bridge-tools.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { createWorkbenchClient, WorkbenchError } from './bridge-client.js';
 import { buildPreviewResourceMeta, PREVIEW_MIME_TYPE, PREVIEW_UI_URI, tools } from './bridge-tools.js';
-import { createPollDeltaTracker, WORKBENCH_BRIDGE_INSTRUCTIONS } from './bridge-ux.js';
+import { WORKBENCH_BRIDGE_INSTRUCTIONS } from './bridge-ux.js';
 
 export const workbenchBridgePath = '/mcp/workbench-bridge';
 const DEFAULT_PREVIEW_HTML_PATH = fileURLToPath(new URL('./preview-app.html', import.meta.url));
@@ -62,9 +63,11 @@ async function injectEventsCapability(response) {
 
 export function createWorkbenchBridge(request = createWorkbenchClient(), {
   publicBaseUrl = '',
+  archivedFeatures = process.env.WORKBENCH_ARCHIVED_FEATURES === '1',
   previewHtmlPath = process.env.WORKBENCH_PREVIEW_APP_HTML || DEFAULT_PREVIEW_HTML_PATH,
 } = {}) {
-  const ctx = { publicBaseUrl, pollDelta: createPollDeltaTracker() };
+  const ctx = { publicBaseUrl };
+  const exposedTools = archivedFeatures ? tools : activeTools(tools);
   const previewResourceMeta = buildPreviewResourceMeta(publicBaseUrl);
   const loadPreviewHtml = () => (previewHtmlPath && existsSync(previewHtmlPath) ? readFileSync(previewHtmlPath, 'utf8') : FALLBACK_PREVIEW_HTML);
 
@@ -94,7 +97,7 @@ export function createWorkbenchBridge(request = createWorkbenchClient(), {
       }),
     );
 
-    for (const [name, { run, ...definition }] of Object.entries(tools)) {
+    for (const [name, { run, ...definition }] of Object.entries(exposedTools)) {
       server.registerTool(name, definition, async args => {
         let payload;
         let failed = false;

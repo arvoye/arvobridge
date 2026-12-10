@@ -119,11 +119,13 @@ export class Workbench {
   constructor(stateDir, cwd, custom = () => [], {
     manualApproval = process.env.WORKBENCH_TRUST_MODE !== 'full' || process.env.WORKBENCH_APPROVAL_MODE === 'manual',
     strictOperator = false,
+    archivedFeatures = false,
     publicBaseUrl,
     pushEnv, pushFetch, pushRetryDelaysMs, deferStartupNotifications = false,
     projectRoots: configuredRoots = process.env.WORKBENCH_PROJECT_ROOTS, approvalTimeoutMs, idleTimeoutMs, newProjectRoots = [] } = {}) {
     this.stateDir = stateDir;
     this.custom = custom;
+    this.archivedFeatures = archivedFeatures;
     this.manualApproval = manualApproval;
     this.strictOperator = Boolean(strictOperator);
     const testIsolatedPush = pushEnv === undefined && Boolean(process.env.NODE_TEST_CONTEXT || process.env.WORKBENCH_DISABLE_PUSH === '1');
@@ -276,8 +278,9 @@ export class Workbench {
     task.model ??= session?.model ?? null;
     return {
       event, task,
-      result: redactSecrets(extractFinalConclusion(job.answer || '', 6000)),
-      activities: (job.events || []).slice(-8).map(({ at, summary }) => ({ at, summary })),
+      result: task.finished_at ? redactSecrets(extractFinalConclusion(job.answer || '', 6000, { explicitOnly: true })) : null,
+      output: task.finished_at ? redactSecrets(extractFinalConclusion(job.answer || '', 6000)) : null,
+      activities: (job.events || []).slice(-50).map(({ at, summary }) => ({ at, summary })),
     };
   }
 
@@ -453,6 +456,7 @@ export class Workbench {
     return {
       pid: process.pid,
       uptime_s: Math.round(process.uptime()),
+      archived_features_enabled: this.archivedFeatures,
       rss_mb: Math.round((mem.rss / 1048576) * 10) / 10,
       heap_used_mb: Math.round((mem.heapUsed / 1048576) * 10) / 10,
       cpu_user_ms: Math.round(cpu.user / 1000),
@@ -855,7 +859,10 @@ export class Workbench {
     };
   }
 
-  agents() { return discover(this.custom(), this.data.disabled, this.stateDir); }
+  agents() {
+    const agents = discover(this.custom(), this.data.disabled, this.stateDir);
+    return this.archivedFeatures ? agents : agents.filter(agent => !agent.web);
+  }
 
   agent(id, ready = true) {
     if (ready) this.#requireExecution();
@@ -1730,6 +1737,7 @@ export class Workbench {
     this.#requireExecution();
     const { cwd } = this.project(projectId);
     if (url !== undefined) {
+      if (!this.archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
       const link = conversationUrl(url, agentId);
       if (!link) throw new RequestError('请输入与 Agent 匹配的原生网页会话 URL', 400, 'INVALID_CONVERSATION_URL');
       const spec = this.agent(agentId);
