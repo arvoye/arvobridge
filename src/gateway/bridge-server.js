@@ -64,10 +64,11 @@ async function injectEventsCapability(response) {
 export function createWorkbenchBridge(request = createWorkbenchClient(), {
   publicBaseUrl = '',
   archivedFeatures = process.env.WORKBENCH_ARCHIVED_FEATURES === '1',
+  maintenance = {},
   previewHtmlPath = process.env.WORKBENCH_PREVIEW_APP_HTML || DEFAULT_PREVIEW_HTML_PATH,
 } = {}) {
   const ctx = { publicBaseUrl };
-  const exposedTools = archivedFeatures ? tools : activeTools(tools);
+  const exposedTools = { ...(archivedFeatures ? tools : activeTools(tools)), ...maintenance };
   const previewResourceMeta = buildPreviewResourceMeta(publicBaseUrl);
   const loadPreviewHtml = () => (previewHtmlPath && existsSync(previewHtmlPath) ? readFileSync(previewHtmlPath, 'utf8') : FALLBACK_PREVIEW_HTML);
 

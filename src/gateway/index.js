@@ -1,3 +1,5 @@
+import { maintenanceTools } from './maintenance-tools.js';
+import { fileURLToPath } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
@@ -122,6 +124,9 @@ export async function startStandaloneGateway({
   const mcpBridge = createWorkbenchBridge(upstreamClient, {
     publicBaseUrl: cleanPublicBase,
     archivedFeatures: env.WORKBENCH_ARCHIVED_FEATURES === '1',
+    maintenance: maintenanceTools(env, { strictOperator: !enableTickets,
+      controller: fileURLToPath(new URL('../../scripts/windows-control.mjs', import.meta.url)),
+    }),
   });
   const mcpNodeHandler = toNodeHandler(mcpBridge);
 

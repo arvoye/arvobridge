@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Add opt-in Windows diagnostics and explicitly authorized service startup to the existing Bridge MCP connection, with on-demand commands through a local MCPHub.
+
 - Use caller-owned task cursors and preserve the current stage in the compact inbox.
 - Render mobile notification details with readable Markdown, elapsed time, grouped activities, and named metrics.
 - Archive browser execution and automatic Council behind `WORKBENCH_ARCHIVED_FEATURES`. Local parallel dispatch and handoffs remain available.

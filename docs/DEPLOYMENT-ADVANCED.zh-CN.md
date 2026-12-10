@@ -145,12 +145,16 @@ v0.5.1 开发版最多保留 64 条待投递的重要 ntfy 通知，最长 12 �
 
 ArvoBridge 为原地追加和排队指令提供结构化回执。宿主支持时，派发、控制、设置与待办默认使用简洁原生卡片或表格。排队表示已接受等待执行。实际渲染由对话宿主决定。
 
-## 独立维护与 Gemini
+## Windows 可选 Bridge 维护
 
-可信本机 Windows 宿主可按需通过 stdio 启动 Coding Tools MCP。服务状态与启动沿用现有 Windows 控制脚本。
+维护工具使用已有认证 MCP URL，默认关闭，严格人工审批模式不提供。在现有本机 MCPHub 注册内部 stdio 服务 `workbench-maintenance`，命令使用安装了 Coding Tools MCP 0.5.0 的 Python。参数为 `-m coding_tools_mcp --stdio --workspace <绝对工作区> --permission-mode safe`。在 MCPHub 设置 `startOnDemand: true`，并设置 `idleTimeoutMs`，例如 15000。内部服务无需加入公网路由。
 
-    uvx --from coding-tools-mcp==0.5.0 coding-tools-mcp --stdio --workspace "C:\path\to\arvobridge" --permission-mode safe
+在 Bridge 网关设置 `WORKBENCH_MAINTENANCE=1`，用 `WORKBENCH_MAINTENANCE_ROOT` 指定同一绝对工作区，用 `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` 指定现有 Hub Bearer 文件。Hub 在回环地址监听，默认 18767，端口不同可设置 `WORKBENCH_MAINTENANCE_HUB_PORT`。维护配置无效时，普通 Bridge 工具仍可用。
 
-本机 stdio 独立于执行服务和网关。远程接入若共用网关，仍取决于该网关能否访问。Windows safe 模式执行命令策略，没有操作系统级文件系统沙箱。
+获准重新加载网关后，刷新现有宿主工具定义。可试 `workbench_shell(action="system")`、`workbench_shell(action="file_stat", path="README.md")` 或 `workbench_shell(action="ports")`，也支持 `processes` 与受管 `bridge_status`。文件仅查询工作区内的元数据，命令为固定操作。Windows safe 模式没有操作系统级文件系统沙箱。
+
+如需预授权启动已有 Windows 受管服务，显式设置 `WORKBENCH_MAINTENANCE_ALLOW_START=1`。可选的 `workbench_recover()` 仅按明确恢复请求启动服务，已有实例继续运行。公版一体进程退出时也会失去远程连接。分体部署只有执行服务停机时，仍可用维护入口。网关、Hub 或隧道停机时，使用现有本机维护流程。
+
+## 使用 Gemini 规划
 
 使用 Gemini 规划时，可先在 Developer Mode 接入现有已认证的 HTTPS MCP 端点。派发前核对初始化、固定工具定义和只读状态。账号、OAuth 和界面渲染需要客户端验收。[Gemini Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode)

@@ -147,12 +147,16 @@ For progress, save the returned `next_seq` and send it as `after_seq` on the nex
 
 ArvoBridge supplies structured receipts for live steering and queued instructions. In a compatible host, the instructions prefer compact native cards or tables for dispatch, task controls, settings and to-dos. A queue receipt confirms acceptance into the queue. The chat host decides how to render those fields.
 
-## Independent maintenance and Gemini
+## Optional Bridge maintenance on Windows
 
-For a trusted local Windows host, Coding Tools MCP can run on demand via stdio. Use the existing Windows controller for service status and startup.
+Maintenance uses the existing authenticated MCP URL. It is off by default and unavailable in strict operator mode. For an existing local MCPHub, register an internal stdio server named `workbench-maintenance` using the Python environment with Coding Tools MCP 0.5.0. Use arguments `-m coding_tools_mcp --stdio --workspace <absolute-workspace> --permission-mode safe`. Set MCPHub's `startOnDemand: true` and an `idleTimeoutMs` such as 15000. Leave this internal server out of public routing.
 
-    uvx --from coding-tools-mcp==0.5.0 coding-tools-mcp --stdio --workspace "C:\path\to\arvobridge" --permission-mode safe
+On the Bridge gateway, set `WORKBENCH_MAINTENANCE=1`, `WORKBENCH_MAINTENANCE_ROOT` to the same absolute workspace and `WORKBENCH_MAINTENANCE_HUB_TOKEN_FILE` to the existing Hub bearer token file. The Hub must listen on loopback, port 18767 by default. Set `WORKBENCH_MAINTENANCE_HUB_PORT` if different. The gateway leaves normal Bridge tools available if maintenance configuration is invalid.
 
-Local stdio stays available independently of the daemon and gateway. Remote access through a shared gateway depends on that gateway. Windows safe mode enforces command policy without an OS filesystem sandbox.
+After an approved gateway reload, refresh the existing host tool schema. Try `workbench_shell(action="system")`, `workbench_shell(action="file_stat", path="README.md")`, or `workbench_shell(action="ports")`. Available actions also include `processes` and managed `bridge_status`. File queries return metadata within the configured workspace. System commands are fixed presets. Windows safe mode does not provide an OS filesystem sandbox.
+
+To preauthorize startup of the existing Windows-managed service, explicitly set `WORKBENCH_MAINTENANCE_ALLOW_START=1`. The optional `workbench_recover()` starts the service or leaves an already-running instance alone. Use it only for an explicit recovery request. The public all-in-one process loses remote access if it exits. In a split deployment, maintenance can work while only the executor is down. Gateway, Hub or tunnel outages fall back to the existing local maintenance path.
+
+## Gemini planning
 
 For Gemini planning, try the existing authenticated HTTPS MCP endpoint in Developer Mode. Check initialization, static schemas and a read-only status call before dispatch. Account access, OAuth and rendering need client verification. [Gemini Developer Mode](https://developers.google.com/connected-apps/mcp/dev-mode)
