@@ -74,7 +74,7 @@ export function createWorkbenchBridge(request = createWorkbenchClient(), {
 
   const mcpHandler = createMcpHandler(() => {
     const server = new McpServer(
-      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.5.1' },
+      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.6.0' },
       { instructions: WORKBENCH_BRIDGE_INSTRUCTIONS },
     );
     server.registerResource(

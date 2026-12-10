@@ -57,7 +57,7 @@ async function hubTool({ port, token, root, mode }, method, args) {
   const transport = new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + port + '/mcp/' + serverName), {
     requestInit: { headers: { authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(45000) },
   });
-  const client = new Client({ name: 'arvobridge-maintenance', version: '0.5.1' });
+  const client = new Client({ name: 'arvobridge-maintenance', version: '0.6.0' });
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();

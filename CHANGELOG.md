@@ -1,25 +1,29 @@
 # Changelog
 
-`v0.5.0` is the first public release of ArvoBridge. Entries for `0.3.0` and `0.4.0` summarize earlier internal development milestones for historical context.
+`v0.5.0` is the first public release of ArvoBridge. Versions `0.1.0` through `0.4.0` were internal milestones of Personal AI Workbench / Workbench Bridge. The early entries are reconstructed from retained local tags, source changes, README and validation records. Later internal milestones summarize when related capabilities were consolidated; they do not imply that every capability first appeared at that exact version.
 
-## Unreleased
+## 0.6.0 — Native Shell & Remote Workflow
 
-- Add opt-in native Shell, file reading, directory listing and patch tools to the existing Bridge MCP connection through Coding Tools MCP and an on-demand local MCPHub.
+### New capabilities
+- Optional native Shell, command I/O, file reading, directory listing and patch application via the existing authenticated MCP connection. Reuses Coding Tools MCP and an on-demand local MCPHub, with configurable Safe / Trusted modes and idle release.
+- Mobile read-only task details, compatible agent question replies, one-time approvals and a labeled onboarding notification test.
+- Task cards with state-specific quick actions and explicit task IDs; steering receipts distinguish live insertion from queued work.
 
-- Use caller-owned task cursors and preserve the current stage in the compact inbox.
-- Rework mobile notification details around stage updates, delivery and the current action. Show context usage and key metrics up front, with grouped files, original text and extended activity on demand. Share the visual treatment and submission feedback across approvals and questions.
-- Archive browser execution and automatic Council behind `WORKBENCH_ARCHIVED_FEATURES`. Local parallel dispatch and handoffs remain available.
+### Remote workflow and presentation
+- Redesigned notification pages for running, completed, failed, approval, question and quota states. Surface key metrics and context usage, complete stage sentences, grouped files and compact recent activity. Original output and secondary details remain expandable.
+- Approval and question forms share clear submission, retry and completion feedback.
+- Caller-owned task cursors avoid cross-client interference and preserve current stage in compact inbox results.
 
-- Specify native host cards for task control, steering, configuration and to-dos. Steering receipts distinguish a live insertion from queued work. Task cards offer state-specific follow-up actions with the current task ID.
-- Preserve per-agent project notification settings without changing the project’s default Agent.
-- Respect saved service notification preferences during Windows idle restarts.
-- Preserve existing ntfy history when the history file temporarily cannot be read at startup.
+### Reliability and focus
+- Private ntfy acknowledges after persistence and reuses message IDs on retry. Important notices have bounded recovery; finished tasks suppress late progress and expired actions are dropped.
+- Recommended notification settings, periodic/event/hybrid progress, saved per-agent project preferences and Windows idle-restart preferences are preserved. Existing ntfy history survives a temporary read failure.
+- Attachment metadata follows file deadlines; slow HTTP/WS subscriber queues are bounded.
+- Browser execution and automatic Council are archived by default behind `WORKBENCH_ARCHIVED_FEATURES`. Native local parallel dispatch, session resume and handoffs remain available.
 
-- v0.5.1 candidate: private ntfy acknowledges after persistence and reuses message IDs on retry. Important notices get bounded recovery, while finished tasks suppress late progress and expired actions are dropped.
-- Added mobile read-only notification details, compatible Agent question replies, one-time action confirmation, and a labeled onboarding test. Added recommended settings and periodic/event/hybrid progress, with saved preferences preserved.
-- Matched attachment metadata to file deadlines and bounded slow HTTP/WS subscriber queues.
-
-- Documented measured v0.5.0 idle memory and CPU on Windows in both READMEs and the [performance note](./docs/PERFORMANCE.md).
+### Documentation and packaging
+- Updated bilingual README and deployment guides, including Windows service-account Python/PATH requirements for optional maintenance tools.
+- Retained the measured v0.5.0 idle-memory and CPU record with its original measurement scope; no new performance benchmark is claimed.
+- No new runtime dependencies or model calls for the redesigned notification pages.
 
 ## 0.5.0 — First Public Release
 
@@ -87,8 +91,52 @@ ArvoBridge is the public name for the project developed internally as Personal A
 - **Unified edge gateway (`src/gateway/index.js`)**: Consolidated the 6-tool MCP bridge (`/mcp/workbench-bridge`) and MCP Events, mobile approval ticket proxy (`/a/<64hex>` with same-origin CSRF enforcement), and built-in private `ntfy` push server (HTTP publish/poll and RFC 6455 WebSocket) behind one configurable loopback port (`38782`), protected by Bearer auth, Host allowlisting, and cross-origin checks.
 - **CLI and smoke verification (`src/cli.js`)**: `npm start` generates isolated local credentials and wires the built-in `ntfy` server, supporting both mobile-ticket approvals and strict local-only `/approvals` operator mode, alongside an isolated `npm run smoke` self-check.
 
-### Core Orchestration and Reliability
+### Consolidated Core Orchestration and Reliability
 - **Multi-agent native and ACP support**: Added Codex App Server auto-discovery, Antigravity ACP integration (including IDE resume and read-only SQLite WAL summary discovery), DeepSeek Harness ACP support, hot-reloaded custom ACP configuration (`WORKBENCH_CONFIG`), and optional `adapters/web-acp.mjs`.
 - **Workspace isolation**: Added fair reader-writer workspace locking (`WorkspaceLockManager`), explicit `resource_scope` controls, a neutral `scratch` project workspace, and isolated Git `worktree` creation and cleanup (`cleanup_worktree`).
 - **Layered configuration and shared todos**: Implemented deterministic 4-layer config inheritance with `config_sources` reporting, plus 6-state project shared todos that never auto-dispatch.
 - **Shutdown safety and observability**: Added progressive progress notifications, user-read deferral, remote `steer` and double-confirmed `cancel`, guaranteed notification flushing on shutdown (`pushNotifier.flush()`), single-shot `/api/overview`, stale-while-revalidate quota caching, compact `since_event_id` inbox polling, and Windows idle-drain smooth restarts (`restart-when-idle --detached`).
+
+---
+
+## 0.2.0 (Internal Milestone) — Headless Workbench & Native Agent Control
+
+Based on the retained `v0.2.0-personal-stable` tag and its source history. This phase moved the project from a separate browser workbench toward an API-first execution service that could be driven from the user's existing AI conversation.
+
+### Headless execution and integration
+- Removed the original standalone chat UI and PWA from the core service. Kept a lightweight loopback HTTP backend, bearer authentication, persisted task state and a Windows background controller.
+- Exposed project and native-session discovery, task dispatch, incremental events, results, model selection, cancellation and steering through the execution API, forming the foundation for the MCP bridge.
+- Improved Codex App Server discovery and native thread handling, including coexistence with the desktop client. Extended ACP adaptation for Antigravity and DeepSeek Harness; added native-session history and context observability.
+
+### Coordination, quotas and remote operation
+- Separated session and workspace locks, introduced configurable workspace contention rules and Git worktree isolation, and expanded cross-agent handoff support.
+- Added layered configuration inheritance, project-area management, runtime context and compaction reporting, and quota/cost reporting for supported agents.
+- Added a dedicated human approval UI, approval tickets and previews; expanded task notifications, progressive summaries and push delivery.
+- Improved stale-while-revalidate status collection, persistent state locking, Windows background recovery and idle restart behavior, and notification flushing before shutdown.
+
+---
+
+## 0.1.1 (Internal Release) — Native Turn Controls & Background Operation
+
+Based on local tag `v0.1.1` (2026-12-04).
+
+- Added Windows background start, stop, status and restart commands, plus desktop and Start menu shortcuts.
+- Moved default persistent state to the user's local application data directory while retaining compatibility with existing workspace state.
+- Added session-level model selection and supported reasoning options, native Codex steering, and cancellation for Codex, Antigravity and DeepSeek Harness.
+- Improved DeepSeek Harness history readback through read-only parsing of local session logs, with the observed-message history as fallback.
+- Added a direct Playwright/CDP browser adapter using the existing signed-in Chrome environment, with the original webask bridge retained as a fallback. Improved web submission verification, Markdown readback and handling of uncertain outcomes.
+- Verified a single Gemini Hydrogen reply; resuming that web session was not successful. Retained the working ChatGPT, Codex, Antigravity and DSH paths.
+- Expanded automated checks to eight tests. The recorded idle working set after opening the UI and status API was 63.5 MiB on Windows, compared with 70.1 MiB in an earlier sample (agents and Chrome excluded).
+
+---
+
+## 0.1.0 (Internal Release) — Personal AI Workbench Prototype
+
+Based on local tag `v0.1.0` (2026-12-04). The first standalone prototype addressed the friction of copying prompts and results between planning conversations and local coding agents.
+
+- Created a dependency-free Node.js 24 local web workbench with project-based shared working directories and configurable planning/execution agents.
+- Connected local Codex through App Server and Antigravity / DeepSeek Harness through ACP, reusing their existing CLI login and configuration. Supported configurable ACP agents and experimental ChatGPT/Gemini web adapters through webask.
+- Added creation and import of native sessions where supported, editable user-confirmed cross-agent handoffs, completion-result forwarding and native one-time tool approvals.
+- Persisted projects, session mappings, task results and request deduplication records locally. Preserved original runtime session IDs and used observed-message history when full native replay was unavailable.
+- Added desktop and mobile browser access over a trusted LAN/VPN, page notifications and optional PWA support. Verified the DSH Remote development-port preview path; physical phone and cross-network relay validation remained open.
+- Established local package builds, smoke checks and the initial real-agent handoff workflow, including DSH → Codex → DSH. ChatGPT web execution was verified; Gemini web execution was not yet working reliably.

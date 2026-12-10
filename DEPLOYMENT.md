@@ -81,7 +81,7 @@ Your client should discover **9 tools** by default. The [optional maintenance se
 
 ## 4. Phone notifications and approvals (optional)
 
-These steps apply to v0.5.1. For the previous release use the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
+These steps apply to v0.6.0. For the previous release use the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
 
 In the [ntfy app](https://docs.ntfy.sh/subscribe/phone/), subscribe to `workbench` (or your `NTFY_TOPIC`) and choose **Use another server**. Enter the same HTTPS base URL. Use the `ntfy.token` shown at startup as the Access Token. If the app asks for a username and password, use `workbench` and that token. In ChatGPT, ask for the recommended notification setup or choose the categories and progress cadence yourself. Preview the selection and confirm before saving. Ask for one labeled test notification. It runs without an Agent task. Check that it appears on the phone and opens the test detail. To verify lock-screen delivery, repeat the test once while the phone is locked.
 

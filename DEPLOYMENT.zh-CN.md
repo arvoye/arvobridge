@@ -81,7 +81,7 @@ Cloudflare Named Tunnel、Tailscale Funnel 或自托管反代也可按要求配�
 
 ## 4. 手机通知与审批（可选）
 
-以下流程适用于 v0.5.1。使用上一版时，请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
+以下流程适用于 v0.6.0。使用上一版时，请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
 
 在 [ntfy App](https://docs.ntfy.sh/subscribe/phone/) 订阅 `workbench`（或实际 `NTFY_TOPIC`），选择 **使用其他服务器**，填同一个 HTTPS 根地址。Access Token 用启动时显示的 `ntfy.token`；若 App 只提供用户名和密码，填 `workbench` 与该令牌。在 ChatGPT 里选择推荐设置，或用原生卡片、表格自选通知类别、进展模式和间隔。确认后再保存。发一条带明确标记的测试通知，全程无需运行 Agent。先确认手机收到并能点开测试详情，锁屏后可再发一次验证后台送达。
 
