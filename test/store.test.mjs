@@ -46,4 +46,18 @@ test('createWorkbenchServer starts cleanly and preserves data directory', async 
   t.after(() => app.stop());
   const response = await fetch(url + '/api/health', { headers: { authorization: 'Bearer ' + 't'.repeat(32) } });
   assert.equal(response.status, 200);
+  const { workbench } = app;
+  const old = { id: 'legacy-1', agentId: 'gemini', native: 'legacy-native', projectId: 'local', title: 'Old session' };
+  workbench.data.sessions.push(old);
+  assert.equal((await workbench.open(old.id)).session.archived, true);
+  assert.throws(() => workbench.agent(old.agentId), { code: 'AGENT_UNAVAILABLE' });
+  const store = workbench.store;
+  const before = store.writes;
+  store.scheduleProgress();
+  store.scheduleProgress();
+  assert.equal(store.writes, before);
+  store.flushProgress();
+  store.flushProgress();
+  assert.equal(store.writes, before + 1);
+  assert.equal(old.native, 'legacy-native');
 });

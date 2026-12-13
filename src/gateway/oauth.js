@@ -190,13 +190,13 @@ function consentPage({ path, csrf, client, redirectUri, resource, message }) {
 <title>Authorize ArvoBridge</title>
 <style>body{font:1rem system-ui;max-width:36rem;margin:3rem auto;padding:0 1rem}dd{margin:0 0 1rem;overflow-wrap:anywhere}input,button{font:inherit;padding:.45rem}label{display:block;margin:.7rem 0}</style></head>
 <body><main><h1>Authorize ArvoBridge</h1>
-<p>Authorize only a client you trust. It can directly read permitted local files without command approval, exchange files and dispatch agents. The server operator can limit direct workspace access with WORKBENCH_PROJECT_ROOTS. Otherwise, existing local workspaces can be selected by absolute path. Agents use their runtime and OS permissions.</p>
-<p lang="zh-CN">仅授权你信任的客户端。客户端可直接读取范围内的本机文件，无需命令审批，也可以交换文件和派发 Agent。可通过 WORKBENCH_PROJECT_ROOTS 限制工作台的直接访问范围。未设置时，可按绝对路径选择已有工作区。Agent 进程使用各自的运行时与操作系统权限。</p>
-<dl><dt>Client</dt><dd>${name}</dd><dt>Callback</dt><dd>${escapeHtml(redirectUri)}</dd><dt>Workbench</dt><dd>${escapeHtml(resource)}</dd></dl>
+<p>Authorize only a client you trust. It can directly read permitted local files without command approval, exchange files, and dispatch agents. Use WORKBENCH_PROJECT_ROOTS to restrict direct workspace access; otherwise existing local workspaces can be selected by absolute path. Agents follow their own runtime and OS permissions.</p>
+<p lang="zh-CN">仅授权你信任的客户端。授权后可直接读取范围内文件（无需命令审批）、交换文件及派发本机 Agent。可通过 WORKBENCH_PROJECT_ROOTS 限制直接访问范围；未设置时可按绝对路径选择已有工作区。Agent 自身仍受运行时与操作系统权限约束。</p>
+<dl><dt>Client</dt><dd>${name}</dd><dt>Callback</dt><dd>${escapeHtml(redirectUri)}</dd><dt>ArvoBridge</dt><dd>${escapeHtml(resource)}</dd></dl>
 ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
 <form method="post" action="${path}">
 <input type="hidden" name="csrf" value="${csrf}">
-<label for="key">Workbench OAuth owner key</label>
+<label for="key">ArvoBridge OAuth owner key</label>
 <input id="key" name="passphrase" type="password" autocomplete="current-password" required>
 <button name="action" value="deny" type="submit" formnovalidate>Deny</button>
 <button name="action" value="approve" type="submit">Authorize</button>

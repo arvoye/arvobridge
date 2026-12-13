@@ -4,7 +4,7 @@
 
 ## ChatGPT interaction demos
 
-These six Chinese-language scenes were generated in ChatGPT from past workflows and data. See “What you can do” below for original conversations, phone notifications and approval records. Open any image at full size.
+These six Chinese-language scenes were generated in ChatGPT from real past workflows and data. See “What you can do” below for original conversations, phone notifications, and approval records. Click any image to view full size.
 
 <p align="center"><a href="./assets/demo-01-quota.png">Agent quotas</a> · <a href="./assets/demo-02-handoff.png">Native-session handoff</a></p>
 
@@ -93,6 +93,7 @@ Quota alerts cover the 20% and 5% thresholds, five-hour window recovery and sign
 
 Read workspace files, review verification results or exchange originals through short-lived links. Document extraction covers common PDF and Office formats. Clients that support MCP Apps can open a gallery with zoom and annotations.
 
+> Compare the two screenshots and mark a change on each. Review file names and versions together. Confirm the comments reached chat before dispatching edits.
 <details>
 <summary>Earlier engineering review</summary>
 

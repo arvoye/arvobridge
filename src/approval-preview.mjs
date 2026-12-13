@@ -138,9 +138,19 @@ export function acpApprovalPreview(params, cwd, priorToolCall = null, { allowExp
 
 export function codexQuestionPreview(method, params, cwd) {
   if (method === 'mcpServer/elicitation/request') {
+    // Only an explicit, fieldless form can be represented by a binary mobile decision.
+    const schema = params.requestedSchema;
+    const emptyMap = value => value && typeof value === 'object' && !Array.isArray(value) && !Object.keys(value).length;
+    const confirmation = params.mode === 'form' && !params.url && approvalText(params.serverName, 200)
+      && approvalText(params.message, 2000) && params.message.length <= 2000 && params.serverName.length <= 200
+      && schema?.type === 'object' && emptyMap(schema.properties)
+      && (schema.required === undefined || (Array.isArray(schema.required) && !schema.required.length))
+      && (schema.additionalProperties === undefined || schema.additionalProperties === false)
+      && Object.keys(schema).every(key => ['type', 'properties', 'required', 'additionalProperties', '$schema'].includes(key));
     return {
       type: 'question',
       category: 'elicitation',
+      mobileConfirmation: Boolean(confirmation),
       cwd: approvalText(cwd, 4096),
       server_name: approvalText(params?.serverName, 200),
       mode: approvalText(params?.mode, 40) ?? 'form',
@@ -151,7 +161,7 @@ export function codexQuestionPreview(method, params, cwd) {
         id: 'elicitation',
         header: approvalText(params?.serverName, 120) ?? 'MCP 输入请求',
         question: approvalText(params?.message, 2000) ?? 'MCP 工具需要你的确认或补充信息',
-        is_other: true,
+        is_other: !confirmation,
         is_secret: false,
         options: [
           { label: 'accept', description: '接受并提交' },

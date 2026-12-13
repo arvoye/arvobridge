@@ -1,31 +1,31 @@
 <p align="center">
-  <img src="./docs/assets/cover.png" width="760" alt="ArvoBridge — Think in chat. Build locally.">
+  <a href="./docs/assets/cover.png"><img src="./docs/assets/cover.png" width="520" alt="ArvoBridge connects your AI chat to local coding agents"></a>
 </p>
-<p align="center">Run your local coding agents from the native ChatGPT conversation, wherever you are.</p>
-<p align="center">v0.6.0 · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
-<p align="center"><a href="#quick-start"><strong>Quick start</strong></a> · <a href="#features">Features</a> · <a href="#architecture">Architecture</a> · <a href="./README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong>Think in chat. Build locally.</strong> · <a href="#quick-start">Quick start</a> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-Already use ChatGPT to think through ideas and let local Codex, Antigravity (AGY), or DeepSeek Harness (DSH) write code? ArvoBridge brings those agents into your familiar AI conversation. Discuss a plan, dispatch work, check progress, steer the task, and review the results—even when you're away from your computer.
+<p align="center"><strong>v0.7.0</strong> · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 
-Keep your existing agents, native sessions, and subscriptions. No separate model API purchase or dedicated chat client is required for the bridge. ArvoBridge itself is a lightweight Node.js backend.
+Talk through an idea in ChatGPT. Once you’ve picked a plan, tell it what to do next, right there in the conversation. ArvoBridge uses MCP to send the work to **Codex, Antigravity (AGY) or DeepSeek Harness (DSH)** on your computer and bring progress and results back to chat.
 
 <p align="center">
-  <a href="./docs/assets/agent-handoff.png"><img src="./docs/assets/agent-handoff.png" width="420" alt="Real ChatGPT task dispatch and cross-agent handoff"></a>
+  <a href="./docs/assets/dispatch.png"><img src="./docs/assets/dispatch.png" width="410" alt="The user chooses plan B. ChatGPT dispatches Codex to resume its session and review AGY’s work."></a>
+  <br><sub>“Go with plan B.” Codex resumes its session to review AGY’s work. Excerpt from ChatGPT.</sub>
 </p>
-<p align="center"><sub>Real conversation: task dispatch and queued cross-agent handoff</sub></p>
+
+Your local CLIs keep using your existing accounts, subscriptions and quotas. The bridge needs no extra model API key. On Windows, optional MCP tools let your chat read files, list directories and check Git status directly. That saves an agent call and the quota it would use.
 
 ## Quick start
 
-You need Node.js 24+ and a signed-in local coding agent that can work independently. Remote access requires HTTPS; ChatGPT needs custom MCP support.
+**Platforms:** Windows is the primary tested environment. macOS and Linux can be tried, but background services and public routing have not been fully verified. Node.js 24+ is required.
 
-Paste this into a coding agent that can run local commands and access the internet:
+Sign in to at least one local agent and check that it works on its own. Your chat client and account must allow custom MCP tools and task dispatch.
 
-> Use the deployment guide at https://github.com/arvoye/arvobridge to install, configure, and verify ArvoBridge based on my needs and local environment. When a step needs my involvement, tell me exactly what to do.
+Give this prompt to a coding agent with internet access and permission to run local commands.
 
-[Deployment guide](./DEPLOYMENT.md) · [Local Bearer](./DEPLOYMENT.md#bearer-client) · [ChatGPT OAuth](./DEPLOYMENT.md#chatgpt-oauth)
+> Use the deployment guide at https://github.com/arvoye/arvobridge to install, configure and verify ArvoBridge on this computer. First ask which client I plan to use. Walk me through any authorization steps I need to complete myself.
 
 <details>
-<summary>Manual commands and first connection</summary>
+<summary>Install and start manually</summary>
 
 ```sh
 git clone https://github.com/arvoye/arvobridge.git
@@ -36,95 +36,81 @@ npm run smoke
 npm start
 ```
 
-If PowerShell blocks `npm.ps1`, use `npm.cmd`. Once you see `READY`, follow a connection guide above.
+Check that `doctor` finds your agent and the isolated smoke test passes. Leave the process running after `READY` appears. If PowerShell blocks `npm.ps1`, use `npm.cmd`.
 
 </details>
 
-<a id="chatgpt-interaction-demos"></a>
-<a id="what-you-can-do"></a>
+For a client on the same computer, use [Bearer authentication](./DEPLOYMENT.md#bearer-client). Set up [HTTPS](./DEPLOYMENT.md#remote-https) first for [ChatGPT OAuth](./DEPLOYMENT.md#chatgpt-oauth) or [phone notifications](./DEPLOYMENT.md#phone-notifications).
 
-## Features
+**Try a read-only task.** The default connection lists nine tools. Choose a project and agent, send this request in chat, then check the path and text against your local copy.
 
-### 1. Manage development in the chat you already use
+> Ask the local agent to read the README in this project. Return the project directory and the first three lines exactly as written. Leave all files unchanged.
 
-Go from discussing requirements to dispatching work, steering, checking progress, and reviewing results without repeatedly switching windows or copying prompts and terminal output. On hosts that support the relevant controls, actual task data becomes status cards, progress bars, quota panels, and state-specific quick actions.
+## From plan to review
 
-<p align="center">
-  <a href="./docs/assets/engineering-results.png"><img src="./docs/assets/engineering-results.png" width="420" alt="Real conversation showing engineering results"></a>
-</p>
+### Check capacity before assigning work
 
-### 2. Choose agents with quota in view
+Ask “How much quota do I have left?” ChatGPT can turn the numbers from your computer into a chart and use reset times to suggest an agent. Which limits and balances you can see depends on the agent and your setup.
 
-Check agent availability, remaining quota, and reset times in chat. Choose the right agent for a task based on its size and your remaining quota, making better use of existing subscriptions. Available quota data depends on each agent's support and configuration.
+Two separate ChatGPT conversations show how the view changes with the question. ChatGPT generated a quota chart in one and a task queue in the other.
 
 <p align="center">
-  <a href="./docs/assets/quota-comparison.png"><img src="./docs/assets/quota-comparison.png" width="420" alt="Real agent quota comparison"></a>
+  <a href="./docs/assets/availability.png"><img src="./docs/assets/availability.png" width="410" alt="ChatGPT compares AGY and Codex quotas and reset times, with a note about cached data."></a>
+  <br><sub>“How much quota is left?” AGY’s cached figures show 5.7% left for Gemini this week. ChatGPT suggests Codex.</sub>
 </p>
 
-### 3. Coordinate agents while keeping native sessions
+### Queue a review while work is still running
 
-Supports Codex, Antigravity, DeepSeek Harness, and configurable ACP agents. Resume native sessions, steer live turns, hand off work, queue competing changes, or isolate parallel tasks in Git worktrees. Return to the original tool at your desk and continue there. Skills, reviews, forks, slash commands, and image input depend on adapter and runtime support.
-
-[Agent compatibility](./docs/ARCHITECTURE.md) · [Native-session handoff and more demos](./docs/DEMOS.md)
-
-### 4. Keep working away from your computer
-
-Dispatch a task and get on with your day. Built-in private ntfy notifications cover progress, completion, failure, and quota alerts. Mobile details present stage updates, results, metrics, and recent activity. Review pending approvals or answer compatible agent questions through one-time links, then return to your conversation.
+While AGY finishes the UI, you can add an instruction to its running session. Queue an independent review by Codex to start when AGY releases the workspace.
 
 <p align="center">
-  <a href="./docs/assets/mobile-notifications.png"><img src="./docs/assets/mobile-notifications.png" width="44%" alt="Real mobile task notifications"></a>
-  <a href="./docs/assets/mobile-approval.png"><img src="./docs/assets/mobile-approval.png" width="25%" alt="Real mobile approval page"></a>
+  <a href="./docs/assets/queue.png"><img src="./docs/assets/queue.png" width="410" alt="AGY continues after a new instruction. Codex waits for the workspace."></a>
+  <br><sub>Separate chat · AGY is finishing the UI. Codex will review it once the workspace is free.</sub>
 </p>
-<p align="center"><sub>Real notifications and approval screenshots (earlier interface)</sub></p>
+
+### Check the command on your phone
+
+Private ntfy notifications cover progress, completion, failures and quota alerts. Open a notification to see what changed and what the agent delivered, even if your mobile chat client lacks MCP support. For supported requests, a one-time link lets you inspect a command and its scope, approve or decline it, or answer the agent’s question.
 
 <p align="center">
-  <a href="./docs/assets/mobile-detail-running.png"><img src="./docs/assets/mobile-detail-running.png" width="35%" alt="v0.6.0 running task details, dark theme"></a>
-  <a href="./docs/assets/mobile-detail-complete.png"><img src="./docs/assets/mobile-detail-complete.png" width="35%" alt="v0.6.0 completed task details, light theme"></a>
+  <a href="./docs/assets/permission.png"><img src="./docs/assets/permission.png" width="410" alt="An archived approval alert and a separate test page showing the Node.js version check and approval choices."></a>
+  <br><sub>“Approval needed” in an archived alert. A separate offline test offers “Allow once” or “Deny.”</sub>
 </p>
-<p align="center"><sub>v0.6.0 notification details · actual browser renders with isolated test data</sub></p>
 
-### 5. Use Shell for small requests (optional)
+### Review the work in chat
 
-Read directories and files, run Git or PowerShell/CMD commands, and apply patches without starting a coding agent for every small request. v0.6.0 optionally connects Coding Tools MCP through the existing authenticated Bridge connection, using a local MCPHub for on-demand startup and idle shutdown. Disabled by default; upstream Safe / Trusted modes are configurable, and direct file operations follow the configured workspace. [Maintenance setup](./docs/DEPLOYMENT-ADVANCED.md)
+Ask “What changed, and which tests ran?” Your chat can summarize task records in a table. Clients with interactive views can also show progress cards and charts. Open the code, images or supported documents for a closer look, or transfer original files in either direction.
 
-### 6. Review the actual output in chat
-
-Read workspace code, images, and supported PDF or Office documents, or exchange original files in both directions. Hosts with MCP Apps support can open an inline gallery, zoom, annotate a region, and continue the original development session. Review actual outputs and task history rather than scrolling through terminal logs on a small screen.
-
-[Full demos and verification records](./docs/DEMOS.md)
-
-## Architecture
-
-Your everyday AI conversation handles planning, dispatch, and review. Local agents edit files and run tasks. The gateway handles authentication, notifications, and temporary links; the execution service connects to local agents through Codex App Server or ACP. Remote clients connect over HTTPS while the execution service stays on loopback.
+Suppose you like the type size on the first cover and the colors on the second. In a client that supports MCP Apps, set the first image as a reference, switch to the second and hold to compare. Leave a note on each, check the versions and send both comments back to chat together.
 
 <p align="center">
-  <a href="./docs/assets/architecture-v0.5.0.png"><img src="./docs/assets/architecture-v0.5.0.png" width="680" alt="ArvoBridge core bridge architecture"></a>
+  <a href="./docs/assets/gallery.png"><img src="./docs/assets/gallery.png" width="410" alt="Two cover drafts with the first pinned for comparison and feedback on both ready to discuss."></a>
+  <br><sub>“Use this sea and sunset. Move the title down a little.” Two draft comments, ready to send in a simulated host.</sub>
 </p>
 
-On Windows 11 with Node.js 24.14.0, public v0.5.0 used approximately **77 MiB** of idle working set for the core process and **170 MiB** for the process tree including npm and launchers (excluding agents, browsers, and tunnels). These are historical measurements, not a new v0.6.0 benchmark. [Measurement details](./docs/PERFORMANCE.md) · [Architecture details](./docs/ARCHITECTURE.md)
+### Keep going or ask another agent to review
 
-## Why ArvoBridge
+Stay in the agent’s native session for follow-up work. When switching agents, choose excerpts or files to pass along. The handoff receipt flags gaps so the next agent can retrieve omitted passages. Support for resuming, steering a running task, branching and image input varies by CLI.
 
-I'm Arvoye, a non-CS builder who develops through vibe coding. I usually discuss requirements in ChatGPT or Gemini, let local agents execute, and bring the results back into the conversation. At my desk, copying and pasting was manageable. With only a tablet away from my dorm, remote desktop window switching, terminal scrolling, and text selection became tedious.
+[More conversations and demos](./docs/DEMOS.md)
 
-So I built a minimal v0.1 bridge. Since then, much of ArvoBridge's own planning, development, debugging, code review, and release preparation has happened through ArvoBridge itself. When something gets in the way, I discuss the improvement in chat and send it to a local agent.
+## What runs locally
 
-## Related projects
+The gateway handles authentication, private notifications and temporary links. The execution service connects to local agents through Codex App Server or ACP. Both listen on loopback by default. For remote access, forward only the gateway port through an HTTPS tunnel or reverse proxy. Custom ACP agents use the local REST API.
 
-- [T3 Code](https://github.com/pingdotgg/t3code): a dedicated, unified interface for managing coding agents and development sessions.
-- [Orca](https://github.com/stablyai/orca): focused on parallel agent development, workspace isolation, and centralized management.
+**Quick checks on Windows.** Optional [Coding Tools MCP](./docs/DEPLOYMENT-ADVANCED.md#optional-bridge-maintenance) is off by default and unavailable in strict operator mode. Configure local MCPHub and enable the tools on the gateway to apply patches or run Git, PowerShell and CMD commands over your authenticated connection. Direct file operations stay within the configured workspace. The upstream Safe or Trusted mode governs which commands can run.
 
-ArvoBridge focuses on a lightweight bridge that reuses familiar AI conversations and native local tools, for people who already work this way.
+## Why I built ArvoBridge
 
-## Docs and compatibility
+I’m Arvoye. I came to software development through vibe coding, without a computer science background. I usually work out what I want in ChatGPT or Gemini, let an agent on my computer do the work, then bring the results back to the conversation. In my dorm I could live with the copying and pasting. Out with just my tablet, I’d switch windows over remote desktop, scroll back through the terminal and select a screenful of output, only to lose the selection with one stray tap.
 
-- [Deployment](./DEPLOYMENT.md) · [Advanced setup](./docs/DEPLOYMENT-ADVANCED.md) · [Demos and verification records](./docs/DEMOS.md) · [Changelog](./CHANGELOG.md)
-- Full v0.5.0 installation and public ChatGPT OAuth were verified on Windows with Node.js 24. v0.6.0 has passed a clean Windows source installation and isolated OAuth tests. Verify macOS/Linux supervision and public routing on the target machine.
-- ChatGPT custom MCP, inline galleries, and chat attachments depend on host support. Mobile approval and file exchange pages are currently in Chinese.
-- Experimental browser agents and automatic Council are archived by default and can be enabled in advanced configuration. Native local dispatch, parallel work, and handoffs remain the default workflow.
+So I wrote v0.1, just enough to get me through that routine. I’ve built most of ArvoBridge through the bridge itself since then. I talk through a change, send it to one local agent and ask another to review it. From debugging to checking a release, I keep fixing the things that trip me up along the way.
 
-## Project and license
+## Documentation and compatibility
 
-ArvoBridge is an open-source project shaped by everyday use. Feedback, issues, forks, and pull requests from people with similar workflows are welcome.
+[Deployment](./DEPLOYMENT.md) · [Advanced setup](./docs/DEPLOYMENT-ADVANCED.md) · [Architecture and agent support](./docs/ARCHITECTURE.md) · [Changelog](./CHANGELOG.md)
+
+- Refresh the MCP tool list after upgrading to v0.7.0. Inline galleries and chat attachments depend on the host. Mobile approval and file exchange pages are currently in Chinese.
+- Earlier Windows checks covered public ChatGPT OAuth on v0.5.0 and a clean install with isolated OAuth testing on v0.6.0. Background services and public routing on macOS and Linux still need verification on the target machine.
 
 [Contributing](./CONTRIBUTING.md) · [Third-party notices](./THIRD_PARTY_NOTICES.md) · [AGPL-3.0-only](./LICENSE)

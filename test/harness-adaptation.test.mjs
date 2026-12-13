@@ -10,6 +10,7 @@ import { acpActivity, extractAcpChangedPaths, extractDiffChangedFiles } from '..
 import { acpApprovalPreview } from '../src/approval-preview.mjs';
 import { sweepStaleHandoffFiles } from '../src/handoff.mjs';
 import { harnessCapabilities, normalizePermissionMode, resolvePermissionProfile } from '../src/harness-capabilities.mjs';
+import { parseCodexTurnEvidence } from '../src/native-sessions.mjs';
 import { normalizeReportedPath, resolveReportedPath } from '../src/paths.mjs';
 import { signStandardWebhook } from '../src/push-notifier.mjs';
 import { createWorkbenchServer } from '../src/server.mjs';
@@ -17,6 +18,57 @@ import { createWorkbenchServer } from '../src/server.mjs';
 const fixture = (id, protocol, file) => ({
   id, name: id, command: process.execPath, protocol,
   args: [fileURLToPath(new URL(file, import.meta.url)), id],
+});
+
+test('Codex phases preserve Markdown boundaries and separate notification delivery from the transcript', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-codex-phases-'));
+  const app = createWorkbenchServer({
+    cwd: dir, stateDir: dir, port: 0, bind: '127.0.0.1', projectRoots: [dir],
+    agents: [fixture('control', 'codex', 'fixture-codex.mjs')],
+  });
+  t.after(async () => { await app.stop(); rmSync(dir, { recursive: true, force: true }); });
+  const base = await app.start();
+  const task = await app.workbench.dispatch({
+    agentId: 'control', text: 'observe message phases', waitMs: 5000,
+  });
+  assert.equal(task.status, 'completed');
+  const event = app.workbench.notifications.data.events.find(e => e.task_id === task.task_id && e.type === 'task.completed');
+  assert.equal(event.result_preview, '## Delivery\n\nVerified.');
+  const url = base + '/n/' + event.event_id + '/' + app.workbench.notifications.detailProof(event.event_id);
+  const res = await fetch(url);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /交付结果<\/h2><div class="prose"><h3>Delivery<\/h3><p>Verified\.<\/p>/);
+  assert.match(html, /原始输出<\/summary>[\s\S]*<p>A preliminary stage was reported\.<\/p><h3>Delivery<\/h3>/);
+  assert.doesNotMatch(html, /Ignore foreign turn/);
+  assert.doesNotMatch(html, /实际模型|实际推理强度/);
+});
+
+test('Codex rollout observes model settings for the matched turn without using defaults or a later turn', () => {
+  const at = Date.parse('2026-12-10T16:50:50Z');
+  const row = (offset, type, payload) => ({ timestamp: new Date(at + offset).toISOString(), type, payload });
+  const msg = (offset, phase, text) => row(offset, 'response_item', {
+    type: 'message', role: 'assistant', phase, content: [{ type: 'output_text', text }],
+  });
+  const raw = [
+    row(0, 'session_meta', { model: 'catalog-default' }),
+    row(10, 'event_msg', { type: 'task_started', turn_id: 'observed' }),
+    row(20, 'turn_context', { turn_id: 'observed', model: 'observed-model', effort: 'high' }),
+    msg(30, 'commentary', 'Progress.'),
+    msg(40, 'final_answer', '## Delivery\n\nDone.'),
+    row(50, 'event_msg', { type: 'task_complete', turn_id: 'observed' }),
+    row(60, 'event_msg', { type: 'task_started', turn_id: 'later' }),
+    row(70, 'turn_context', { turn_id: 'later', model: 'later-model' }),
+    row(80, 'event_msg', { type: 'task_complete', turn_id: 'later' }),
+  ].map(item => JSON.stringify(item)).join('\n');
+  const expected = {
+    runtime: { model: 'observed-model', reasoning_effort: 'high', source: 'codex_turn_context' },
+    final: '## Delivery\n\nDone.', output: 'Progress.\n\n## Delivery\n\nDone.',
+  };
+  assert.deepEqual(parseCodexTurnEvidence(raw, { turnId: 'observed' }), expected);
+  assert.deepEqual(parseCodexTurnEvidence(raw, { startedAt: at, finishedAt: at + 55 }), expected);
+  assert.equal(parseCodexTurnEvidence(raw, { startedAt: at, finishedAt: at + 100 }), null);
+  assert.equal(parseCodexTurnEvidence(raw, { turnId: 'missing' }), null);
 });
 
 test('Windows duplicate drive-letter and file URI paths are normalized without D:\\D:\\ corruption', () => {
@@ -746,6 +798,11 @@ test('AGY native steer RPC handle relay, confirm-read handoff cleanup, green Chi
   });
   assert.equal(handoffTask.status, 'completed');
   assert.ok(handoffTask.handoff_file);
+  const range = '/sessions/' + handoffTask.session_id + '/handoff?task_id=' + handoffTask.task_id
+    + '&index=0&length=4&snapshot=';
+  const page = await api(range + handoffTask.handoff.snapshot);
+  assert.equal(page.text, 'hold');
+  await api(range + '0'.repeat(64), { expected: 409 });
   assert.equal(handoffTask.handoff_read_confirmed, false);
   assert.equal(existsSync(join(dir, handoffTask.handoff_file)), true, 'Unconfirmed handoff file must be kept until read confirmation');
 
@@ -753,6 +810,18 @@ test('AGY native steer RPC handle relay, confirm-read handoff cleanup, green Chi
   assert.equal(acked.cleaned, true);
   assert.equal(acked.handoff_read_confirmed, true);
   assert.equal(existsSync(join(dir, handoffTask.handoff_file)), false);
+
+  // An AGY refresh strips task labels. Only the exact window may be restored.
+  const original = await api('/tasks', { payload: { agent: 'agy', new_session: true, text: 'bound window', wait_ms: 5000 } });
+  const receiving = await api('/tasks', { payload: { agent: 'dsh', new_session: true, source_session_id: original.session_id,
+    source_task_id: original.task_id, handoff_mode: 'inline', text: 'verify', wait_ms: 5000 } });
+  const read = '/sessions/' + receiving.session_id + '/handoff?task_id=' + receiving.task_id
+    + '&index=0&snapshot=' + receiving.handoff.snapshot;
+  await api('/sessions/' + original.session_id);
+  assert.equal((await api(read)).text, 'bound window');
+  await api('/tasks', { payload: { session_id: original.session_id, agent: 'agy', text: 'changed', wait_ms: 5000 } });
+  await api('/sessions/' + original.session_id);
+  await api(read, { expected: 409 });
 });
 
 test('Test runs never leak live ntfy/push notifications and expired approvals become non-actionable with 410 HTML', async t => {

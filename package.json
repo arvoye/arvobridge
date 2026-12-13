@@ -1,6 +1,6 @@
 {
   "name": "arvobridge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "author": "Arvoye",
@@ -19,7 +19,6 @@
   },
   "files": [
     "src/",
-    "adapters/",
     "scripts/",
     "README.md",
     "README.zh-CN.md",

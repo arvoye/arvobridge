@@ -230,8 +230,14 @@ export function resolveAuthorizedFile(targetPath, { baseCwd, allowedRoots = [], 
   try { real = realpathSync.native(candidate); }
   catch { throw Object.assign(new Error('无法解析目标路径'), { status: 404, code: 'FILE_NOT_FOUND' }); }
 
+  // Check scope before ancestor mismatch so outside paths (e.g. Windows 8.3 short paths under service accounts)
+  // report PATH_OUTSIDE_ROOT rather than SYMLINK_BLOCKED, while junctions escaping or entering roots remain SYMLINK_BLOCKED.
+  const resolvedCandidate = resolve(candidate);
+  if (!withinRoots(real) && !withinRoots(resolvedCandidate)) {
+    throw Object.assign(new Error('文件路径超出已授权项目根目录范围'), { status: 403, code: 'PATH_OUTSIDE_ROOT' });
+  }
   // Detect Windows reparse points / directory junctions by checking realpath matches resolved candidate case-insensitively
-  if (pathKey(real) !== pathKey(resolve(candidate))) {
+  if (pathKey(real) !== pathKey(resolvedCandidate)) {
     throw Object.assign(new Error('安全策略拒绝访问符号链接或目录联接'), { status: 403, code: 'SYMLINK_BLOCKED' });
   }
   if (!withinRoots(real)) {
@@ -890,27 +896,46 @@ export class FileTicketStore {
   input[type=file]{display:none}
   #status{font-size:14px;margin-top:12px}
   .row{padding:8px 0;border-top:1px solid #e5e7eb;font-size:13px;word-break:break-all}
-  .ok{color:#16a34a}.err{color:#dc2626}
-  @media(prefers-color-scheme:dark){body{background:#111317;color:#eceff4}.card{background:#1b1f26;border-color:#2d333d}.meta{color:#9aa4b2}.row{border-color:#2d333d}.ok{color:#4ade80}.err{color:#f87171}}
+  .ok{color:#16a34a}.err{color:#dc2626}.warn{color:#b45309}
+  @media(prefers-color-scheme:dark){body{background:#111317;color:#eceff4}.card{background:#1b1f26;border-color:#2d333d}.meta{color:#9aa4b2}.row{border-color:#2d333d}.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}}
 </style>
 </head>
 <body>
   <div class="card">
     <h1>上传文件到电脑项目</h1>
-    <p class="meta">目标项目：<b>${escapeHtml(entry.projectName)}</b><br>落盘目录：<code>${escapeHtml(entry.targetRelDir)}</code>（单文件 ≤ 50 MB，最多 ${entry.maxFiles} 个）</p>
-    <label class="pick">点击选择照片 / PDF / 任意文件<input id="fi" type="file" multiple></label>
-    <div id="status">等待选择文件…</div>
+    <p class="meta">目标项目：<b>${escapeHtml(entry.projectName)}</b><br>保存目录：<code>${escapeHtml(entry.targetRelDir)}</code>（单文件 ≤ 50 MB，最多 ${entry.maxFiles} 个）</p>
+    <label class="pick">选择照片、PDF 或其他文件<input id="fi" type="file" multiple></label>
+    <p id="slots"></p><div id="status" role="status">等待选择文件…</div>
     <div id="list"></div>
   </div>
   <script>
     const fi = document.getElementById('fi');
+    let left = ${entry.maxFiles - entry.uploaded.length};
+    const slots = document.getElementById('slots');
+    const showSlots = () => {
+      slots.textContent = left ? '还可上传 ' + left + ' 个文件' : '名额已用完，请回到原对话核对回执。';
+      fi.disabled = left === 0;
+    };
+    showSlots();
     const status = document.getElementById('status');
     const list = document.getElementById('list');
     fi.addEventListener('change', async () => {
       const files = [...fi.files];
       if (!files.length) return;
+      if (files.length > left) {
+        status.textContent = '已选 ' + files.length + ' 个，剩余 ' + left + ' 个名额。未上传，请重新选择。';
+        fi.value = '';
+        return;
+      }
+      fi.disabled = true;
+      let okCount = 0;
+      let failCount = 0;
+      let unknownCount = 0;
       for (const f of files) {
-        status.textContent = '正在上传 ' + f.name + ' (' + Math.ceil(f.size/1024) + ' KB)...';
+        status.textContent = '正在上传 ' + f.name + ' (' + Math.ceil(f.size / 1024) + ' KB)...';
+        let outcome = 'unknown';
+        let rowClass = 'warn';
+        let rowText = '';
         try {
           const res = await fetch(location.pathname, {
             method: 'POST',
@@ -920,22 +945,68 @@ export class FileTicketStore {
             },
             body: f,
           });
-          const data = await res.json();
-          const div = document.createElement('div');
-          div.className = 'row ' + (res.ok ? 'ok' : 'err');
-          div.textContent = res.ok
-            ? ('已保存：' + data.rel_path + ' (' + data.bytes + ' B, sha256:' + data.sha256.slice(0,12) + ')')
-            : ('失败：' + (data.error?.message || res.status));
-          list.prepend(div);
+          const raw = await res.text();
+          let data = null;
+          if (raw) {
+            try { data = JSON.parse(raw); } catch {}
+          }
+          if (res.status === 409 && data?.error?.code === 'MAX_FILES_REACHED') left = 0;
+          if (res.ok) {
+            if (data?.saved === true && typeof data.rel_path === 'string' && data.rel_path.trim()
+              && data.bytes === f.size && typeof data.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(data.sha256)) {
+              outcome = 'ok';
+              rowClass = 'ok';
+              rowText = '已保存：' + data.rel_path + ' (' + data.bytes + ' B, sha256:' + data.sha256.slice(0, 12) + ')';
+            } else {
+              outcome = 'unknown';
+              rowClass = 'warn';
+              rowText = '结果待核对（' + f.name + '）：服务端回执格式异常，请回到对话确认是否已保存';
+            }
+          } else if ([502, 503, 504, 520, 521, 522, 523, 524].includes(res.status)) {
+            outcome = 'unknown';
+            rowClass = 'warn';
+            rowText = '结果待核对（' + f.name + '）：代理或网关异常（HTTP ' + res.status + '），请回到对话确认是否已保存';
+          } else {
+            const plain = raw && !/^\\s*</.test(raw) ? raw.trim().slice(0, 120) : '';
+            const reason = data?.error?.message || plain || ('HTTP ' + res.status);
+            outcome = 'fail';
+            rowClass = 'err';
+            rowText = '失败（' + f.name + '）：' + reason;
+          }
         } catch (e) {
-          const div = document.createElement('div');
-          div.className = 'row err';
-          div.textContent = '上传中断：' + e.message;
-          list.prepend(div);
+          outcome = 'unknown';
+          rowClass = 'warn';
+          rowText = '结果待核对（' + f.name + '）：连接中断（' + (e?.message || '网络异常') + '），请回到对话确认是否已保存';
         }
+        if (outcome === 'ok') okCount++;
+        else if (outcome === 'fail') failCount++;
+        else unknownCount++;
+        const div = document.createElement('div');
+        div.className = 'row ' + rowClass;
+        div.textContent = rowText;
+        list.prepend(div);
       }
-      status.textContent = '上传处理完成，可直接回到对话让 AI 处理刚上传的文件。';
+      if (failCount === 0 && unknownCount === 0) {
+        status.textContent = '全部上传成功（' + okCount + ' 个文件），可回到对话让 AI 处理刚传的文件。';
+      } else if (okCount === 0 && unknownCount === 0) {
+        status.textContent = '上传失败（' + failCount + ' 个文件均未保存），请查看下方原因后重试。';
+      } else if (okCount === 0 && failCount === 0) {
+        status.textContent = '上传结果待核对（' + unknownCount + ' 个文件），请回到对话确认是否已保存。';
+      } else {
+        const parts = [];
+        if (okCount > 0) parts.push('成功 ' + okCount + ' 个');
+        if (failCount > 0) parts.push('失败 ' + failCount + ' 个');
+        if (unknownCount > 0) parts.push('结果待核对 ' + unknownCount + ' 个');
+        const suffix = unknownCount > 0
+          ? '，请查看下方记录并回到对话核对。'
+          : '，请查看下方记录后重试失败文件。';
+        status.textContent = (okCount > 0 && unknownCount === 0 ? '部分上传成功（' : '上传结束（') + parts.join('，') + '）' + suffix;
+      }
       fi.value = '';
+      left = Math.max(0, left - okCount);
+      if (unknownCount) {
+        slots.textContent = '已暂停。先在原对话查询上传回执，避免重复提交。';
+      } else showSlots();
     });
   </script>
 </body></html>`;
@@ -1061,7 +1132,7 @@ export class FileTicketStore {
         try { rawName = decodeURIComponent(String(rawName)); } catch {}
         resolveAuthorizedFile(entry.destDir, { baseCwd: entry.projectCwd, mustExist: false });
         mkdirSync(entry.destDir, { recursive: true });
-        const { fullPath, filename: finalName } = uniqueTargetPath(entry.destDir, rawName, { overwrite: false });
+        let { fullPath, filename: finalName } = uniqueTargetPath(entry.destDir, rawName, { overwrite: false });
         const tmpPath = fullPath + '.' + randomBytes(6).toString('hex') + '.tmp';
         const hash = createHash('sha256');
         let written = 0;
@@ -1084,6 +1155,11 @@ export class FileTicketStore {
       }
           }
           await new Promise((res, rej) => { ws.end(err => (err ? rej(err) : res())); });
+          // Reconcile simultaneous tabs after the last await, in this single writer.
+          if (entry.uploaded.length >= entry.maxFiles) {
+            throw Object.assign(new Error('上传名额已用完，请核对原对话回执'), { status: 409, code: 'MAX_FILES_REACHED' });
+          }
+          ({ fullPath, filename: finalName } = uniqueTargetPath(entry.destDir, rawName, { overwrite: false }));
           renameSync(tmpPath, fullPath);
         } catch (err) {
           ws.destroy();

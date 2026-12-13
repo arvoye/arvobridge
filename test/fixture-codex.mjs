@@ -32,7 +32,7 @@ function requestApproval(itemId, options = {}) {
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result: response } = JSON.parse(line);
   if (!method && typeof id === 'string' && id.startsWith('fixture-question-')) {
-    event('item/agentMessage/delta', { delta: 'answers: ' + JSON.stringify(response.answers ?? {}) });
+    event('item/agentMessage/delta', { delta: 'answers: ' + JSON.stringify(response.action ? response : response.answers ?? {}) });
     event('turn/completed', { turn: { id: active.id, status: 'completed' } });
     active = undefined;
     continue;
@@ -77,6 +77,19 @@ for await (const line of createInterface({ input: process.stdin })) {
       event('item/agentMessage/delta', { delta: process.env.CODEX_HOME || '(default)' });
       event('turn/completed', { turn: { id: active.id, status: 'completed' } });
       active = undefined;
+    } else if (params.input[0].text.includes('observe message phases')) {
+      const turnId = active.id;
+      const message = (id, phase, body) => {
+        const item = { id, type: 'agentMessage', phase, text: '' };
+        event('item/started', { turnId, item });
+        for (const delta of body) event('item/agentMessage/delta', { turnId, itemId: id, delta });
+        event('item/completed', { turnId, item: { ...item, text: body.join('') } });
+      };
+      message('progress', 'commentary', ['A preliminary ', 'stage was reported.']);
+      event('item/agentMessage/delta', { turnId: 'previous-turn', itemId: 'other', delta: 'Ignore foreign turn.' });
+      message('final', 'final_answer', ['## Delivery', '\n\nVerified.']);
+      event('turn/completed', { turn: { id: turnId, status: 'completed' } });
+      active = undefined;
     } else if (params.input[0].text === 'observe context') {
       const turnId = active.id;
       const item = { type: 'commandExecution', id: 'command-1', command: 'git --secret=private-value' };
@@ -108,6 +121,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         event('turn/completed', { turn: { id: active.id, status: 'completed' } });
         active = undefined;
       }, 1200);
+    } else if (params.input[0].text === 'request confirmation') {
+      post({ id: 'fixture-question-' + active.id, method: 'mcpServer/elicitation/request',
+        params: { threadId: thread, turnId: active.id, serverName: 'fixture', message: 'Continue?',
+          mode: 'form', requestedSchema: { type: 'object', properties: {} } } });
     } else if (params.input[0].text === 'request question') {
       post({
         id: 'fixture-question-' + active.id,

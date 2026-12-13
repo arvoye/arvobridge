@@ -1,53 +1,41 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync, statSync } from 'node:fs';
+import { extname, resolve } from 'node:path';
 import { acpActivity, codexActivity, contextUsage, extractAcpChangedPaths, extractDiffChangedFiles } from './agent-progress.mjs';
 import { extractCacheMetrics } from './context-observability.mjs';
 import { acpApprovalPreview, codexApprovalPreview, codexQuestionPreview } from './approval-preview.mjs';
 import { CodexRuntimeError, codexLockError, findCodex } from './codex-runtime.mjs';
 import { agyEffectivePermissions } from './harness-capabilities.mjs';
-import { useDirectBrowser } from './limits.mjs';
-import { webModeLabel } from '../adapters/browser-options.mjs';
 import { executable, resolveReportedPath } from './paths.mjs';
 import { codexQuota, quotaUnavailable } from './quotas.mjs';
 import { Rpc } from './rpc.mjs';
 
-const webAdapter = fileURLToPath(new URL('../adapters/web-acp.mjs', import.meta.url));
 const isWindows = process.platform === 'win32';
 const agy = { id: 'agy', name: 'Antigravity', protocol: 'acp', command: isWindows ? 'agy.exe' : 'agy', args: ['acp'] };
 const builtIns = [
   { id: 'dsh', name: 'DeepSeek Harness', protocol: 'acp', command: isWindows ? 'dsh.cmd' : 'dsh', args: ['acp'] },
   agy,
   { id: 'codex', name: 'Codex', protocol: 'codex', args: ['app-server'] },
-  ...['chatgpt', 'gemini'].map(id => ({
-    id, name: id === 'chatgpt' ? 'ChatGPT 网页' : 'Gemini 网页', protocol: 'acp', web: true,
-    command: process.execPath, args: [webAdapter, id],
-  })),
 ];
 
 const discoverCache = new Map();
 const DISCOVER_CACHE_TTL_MS = 30_000;
 
 export function discover(custom, disabled, stateDir) {
-  const webask = process.env.WEBASK_SCRIPT || join(homedir(), '.ai-browser-bridge', 'webask.mjs');
   const cacheKey = JSON.stringify([
     custom,
     disabled,
     stateDir,
     process.env.WORKBENCH_AGY_SKIP_PERMISSIONS || '',
     process.env.WORKBENCH_CODEX_BIN || '',
-    webask,
     process.env.PATH || process.env.Path || '',
   ]);
   const cached = discoverCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.value;
 
-  const value = [...builtIns, ...custom].map(spec => {
+  const value = [...builtIns, ...custom.filter(spec => !['gemini', 'chatgpt'].includes(spec.id))].map(spec => {
     const { command, diagnostic } = spec.command ? { command: executable(spec.command) } : findCodex();
-    const installed = Boolean(command && (!spec.web || existsSync(webask)));
+    const installed = Boolean(command);
     let args = spec.args;
-    if (spec.web) args = [...args, stateDir];
     if (spec === agy && process.env.WORKBENCH_AGY_SKIP_PERMISSIONS === '1') args = [...args, '--dangerously-skip-permissions'];
     return { ...spec, command, diagnostic, installed, enabled: !disabled.includes(spec.id), args };
   });
@@ -159,7 +147,7 @@ export class AgentConnection {
     this.permissionProfile = permissionProfile ?? null;
     this.launchKey = permissionProfile?.launchKey ?? null;
     this.allowExpandedApproval = Boolean(allowExpandedApproval);
-    this.autoApprove = (permissionProfile ? permissionProfile.autoApprove : autoApprove) && !spec.web;
+    this.autoApprove = (permissionProfile ? permissionProfile.autoApprove : autoApprove);
     this.onQuestion = onQuestion;
     this.onCompaction = onCompaction;
     this.onCacheMetrics = onCacheMetrics;
@@ -198,7 +186,7 @@ export class AgentConnection {
   #observeSession(method, params) {
     const update = params.update;
     const id = this.codex ? params.threadId : params.sessionId;
-    if (this.spec.web || typeof id !== 'string' || (this.#native && id !== this.#native)) return;
+    if (typeof id !== 'string' || (this.#native && id !== this.#native)) return;
     if (this.spec.id === 'agy' && method === 'session/update' && id === this.#native) {
       if (update?.sessionUpdate === 'current_mode_update' && this.acpOptions) {
         if (this.acpOptions.modes) this.acpOptions.modes.currentModeId = update.currentModeId;
@@ -346,7 +334,7 @@ export class AgentConnection {
       const signal = AbortSignal.any([context.controller.signal, requestSignal]);
       const reply = await withPausedTimers(() => this.onQuestion(preview, signal));
       if (method === 'mcpServer/elicitation/request') {
-        if (!reply || reply.decision === 'deny' || reply.action === 'decline') return { action: 'decline' };
+        if (!reply || reply.decision === 'deny' || !['accept', 'cancel'].includes(reply.action)) return { action: 'decline' };
         if (reply.action === 'cancel') return { action: 'cancel' };
         return { action: 'accept', content: reply.content ?? reply.answers ?? {} };
       }
@@ -381,7 +369,7 @@ export class AgentConnection {
       }
       this.rpc.send({ method: 'initialized' });
     } else {
-      const clientCapabilities = this.spec.web ? {} : { session: { compaction: {} } };
+      const clientCapabilities = { session: { compaction: {} } };
       const info = await this.rpc.call('initialize', { protocolVersion: 1, clientInfo: client, clientCapabilities });
       if (info.protocolVersion !== 1) throw new Error('Agent requires a different ACP protocol version');
       this.capabilities = info.agentCapabilities || {};
@@ -500,21 +488,6 @@ export class AgentConnection {
   }
 
   async options(native, prefs = {}) {
-    if (this.spec.web) {
-      if (!useDirectBrowser) return [];
-      const catalog = await this.rpc.call('workbench/browser/models', { sessionId: native }, 90000);
-      const choices = rows => rows.map(option => ({ value: option.id, name: option.name }));
-      return [
-        ...(catalog.options.length ? [{ id: 'model', category: 'model', name: '下次发送使用的网页模型或模式',
-          current: prefs.model || catalog.current, observed: catalog.current, choices: choices(catalog.options) }] : []),
-        ...(catalog.efforts?.length ? [{ id: 'effort', category: 'thought_level', name: 'ChatGPT 网页强度',
-          current: prefs.effort || catalog.efforts.find(option => option.selected)?.id,
-          observed: catalog.effort, choices: choices(catalog.efforts) }] : []),
-        ...(catalog.modes?.length ? [{ id: 'web_mode', category: 'web_mode',
-          name: (this.spec.id === 'gemini' ? 'Gemini' : 'ChatGPT') + ' 网页工具（逐任务选择）',
-          choices: catalog.modes.map(mode => ({ value: mode, name: webModeLabel(this.spec.id, mode) })) }] : []),
-      ];
-    }
     if (!this.codex) return acpOptions(this.spec, this.acpOptions);
     const data = await this.#modelRows();
     const model = data.find(row => row.model === prefs.model) || data.find(row => row.model === this.codexDefaults?.model) ||
@@ -576,7 +549,7 @@ export class AgentConnection {
   }
 
   async commands(native = this.#native) {
-    if (this.codex || this.spec.web || !native) return [];
+    if (this.codex || !native) return [];
     await this.#waitForCommands(native);
     return this.#metadata.get(native)?.commandList ?? [];
   }
@@ -679,7 +652,7 @@ export class AgentConnection {
       }
       return;
     }
-    if (!this.spec.web && !this.acpOptions?.configOptions?.some(item => item.id === id) && id === 'model' && this.acpOptions?.models) {
+    if (!this.acpOptions?.configOptions?.some(item => item.id === id) && id === 'model' && this.acpOptions?.models) {
       await this.rpc.call('session/set_model', { ...props, modelId: value });
       this.acpOptions.models.currentModelId = value;
       return;
@@ -688,7 +661,7 @@ export class AgentConnection {
   }
 
   async applyOptions(native, prefs) {
-    if (this.codex || this.spec.web || !prefs) return;
+    if (this.codex || !prefs) return;
     const agy = this.spec.id === 'agy';
     for (const [id, value] of Object.entries(prefs)) {
       if (agy && id === 'mode') continue;
@@ -702,6 +675,7 @@ export class AgentConnection {
 
   async prompt(native, prompt, onChunk, prefs = {}, onFiles = () => {}, onActivity = () => {}, { onDiff, onToolAccess, onHeartbeat } = {}) {
     let answer = '';
+    const codexMessages = new Map();
     let notice;
     let settled;
     let turn;
@@ -761,8 +735,22 @@ export class AgentConnection {
     const update = (method, value) => {
       if (this.codex && value.threadId === native) {
         if (method !== 'turn/completed') touchActivity();
-        if (method === 'turn/started') { this.turn = approval.turn = value.turn.id; onChunk(answer); }
-        if (method === 'item/agentMessage/delta') { answer += value.delta; onChunk(answer); }
+        if (method === 'turn/started') { this.turn = approval.turn = value.turn.id; }
+        const itemEvent = method === 'item/started' || method === 'item/completed';
+        if ((!value.turnId || value.turnId === approval.turn) &&
+            (method === 'item/agentMessage/delta' || (itemEvent && value.item?.type === 'agentMessage'))) {
+          const item = itemEvent ? value.item : null;
+          const id = item?.id ?? value.itemId ?? 'legacy';
+          const message = codexMessages.get(id) ?? { text: '', phase: null };
+          if (item?.phase) message.phase = item.phase;
+          if (method === 'item/agentMessage/delta') message.text += value.delta;
+          else if (typeof item.text === 'string' && (item.text || method === 'item/completed')) message.text = item.text;
+          codexMessages.set(id, message);
+          answer = [...codexMessages.values()].filter(entry => entry.text).map(entry => entry.text).join('\n\n');
+          const progress = [...codexMessages.values()].filter(entry => entry.phase !== 'final_answer' && entry.text)
+            .map(entry => entry.text).join('\n\n');
+          if (progress) onChunk(progress);
+        }
         if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
           onHeartbeat?.({ kind: 'thought', at: Date.now() });
         }
@@ -803,9 +791,6 @@ export class AgentConnection {
         touchActivity();
         const event = value.update;
         if (!event) return;
-        if (this.spec.web && event.sessionUpdate === 'workbench_web_progress') {
-          onHeartbeat?.({ kind: 'web_status', web: event.web, at: Date.now() });
-        }
         if (event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') {
           const prior = approval.toolCalls.get(event.toolCallId) ?? null;
           const merged = {
@@ -817,18 +802,16 @@ export class AgentConnection {
             kind: event.kind && event.kind !== 'other' ? event.kind : (prior?.kind ?? event.kind),
           };
           if (event.toolCallId) approval.toolCalls.set(event.toolCallId, merged);
-          const act = !this.spec.web ? acpActivity(event, prior) : undefined;
+          const act = acpActivity(event, prior);
           if (act) onActivity(act);
-          if (!this.spec.web) {
-            const doneTool = ['completed', 'failed', 'cancelled'].includes(event.status);
-            onHeartbeat?.({
-              kind: doneTool ? 'tool_end' : 'tool_start',
-              tool_id: event.toolCallId,
-              name: merged.title || merged.kind || 'tool',
-              summary: act?.summary || merged.title,
-              at: Date.now(),
-            });
-          }
+          const doneTool = ['completed', 'failed', 'cancelled'].includes(event.status);
+          onHeartbeat?.({
+            kind: doneTool ? 'tool_end' : 'tool_start',
+            tool_id: event.toolCallId,
+            name: merged.title || merged.kind || 'tool',
+            summary: act?.summary || merged.title,
+            at: Date.now(),
+          });
           if (onToolAccess) {
             const locs = (merged.locations || []).map(l => l?.path ?? l).filter(Boolean).join(' ');
             const rawIn = merged.rawInput && typeof merged.rawInput === 'object'
@@ -913,8 +896,7 @@ export class AgentConnection {
           }
           result = await this.rpc.call('turn/start', startParams);
         }
-        this.turn = approval.turn = result.turn?.id ?? result.turnId;
-        onChunk(answer);
+        this.turn = approval.turn = result.turn?.id ?? result.turnId ?? approval.turn;
         turn = await Promise.race([completion, new Promise(resolve => {
           onTurnTimeout = () => resolve(undefined);
           armTurnTimer(600000);
@@ -946,32 +928,25 @@ export class AgentConnection {
             };
           }
         }
-        return { answer, status: { completed: 'completed', interrupted: 'cancelled', unknown: 'unknown' }[turn.status] || 'failed',
+        const messages = [...codexMessages.values()].filter(entry => entry.text.trim());
+        const final = messages.findLast(entry => entry.phase === 'final_answer') ??
+          (turn.status === 'completed' ? messages.findLast(entry => !entry.phase) : null);
+        return { answer: final?.text ?? (turn.status === 'completed' ? '' : answer),
+          executionOutput: answer, nativeTurnId: turn.id ?? approval.turn,
+          rolloutPath: this.codexDefaults?.thread?.path,
+          status: { completed: 'completed', interrupted: 'cancelled', unknown: 'unknown' }[turn.status] || 'failed',
           ...(deltaUsage ? { usage: deltaUsage } : {}),
           error: codexLockError(turn.error?.message)?.message ?? turn.error?.message };
       }
       const relay = this.spec.id === 'agy' ? { native, queued: [] } : null;
       if (relay) this.#activePrompt = relay;
-      const webPromptTimeout = this.spec.web && prefs.webMode === 'deep_research' ? 25 * 60 * 1000 : 600000;
       const acpPromptBlocks = [{ type: 'text', text: prompt }];
-      if (!this.spec.web && this.capabilities?.promptCapabilities?.image && prefs.attachments?.length) {
+      if (this.capabilities?.promptCapabilities?.image && prefs.attachments?.length) {
         for (const img of buildNativeImageInputs(prefs.attachments, 'acp')) {
           acpPromptBlocks.push(img);
         }
       }
-      let activeCall = this.rpc.call('session/prompt', { sessionId: native, prompt: acpPromptBlocks,
-        ...(this.spec.web ? {
-          _meta: {
-            web: {
-              model: prefs.model,
-              effort: prefs.effort,
-              mode: prefs.webMode,
-              ...(prefs.researchPlanApproval ? { research_plan_approval: prefs.researchPlanApproval } : {}),
-              ...(prefs.attachments?.length ? { attachments: prefs.attachments } : {}),
-              ...(prefs.artifactDir ? { artifactDir: prefs.artifactDir } : {}),
-            },
-          },
-        } : {}) }, webPromptTimeout);
+      let activeCall = this.rpc.call('session/prompt', { sessionId: native, prompt: acpPromptBlocks }, 600000);
       let result;
       try {
         while (activeCall) {
@@ -988,8 +963,6 @@ export class AgentConnection {
       return { answer, status: result.stopReason === 'cancelled' ? 'cancelled' :
         result.stopReason === 'end_turn' && answer && !notice ? 'completed' : 'failed',
         reconciled: result._meta?.workbenchReconciled === true,
-        ...(this.spec.web && result._meta?.web ? { web: result._meta.web } : {}),
-        ...(this.spec.web && result._meta?.artifacts ? { artifacts: result._meta.artifacts } : {}),
         ...(result.usage ? { usage: result.usage } : {}),
         error: notice || (!answer && result.stopReason !== 'cancelled' ? 'Agent 未返回可用文本（' + result.stopReason + '）' : undefined) };
     } finally {
@@ -1116,7 +1089,7 @@ export class AgentConnection {
   }
 
   async close() {
-    if (!this.codex && !this.spec.web && this.#native && this.capabilities?.sessionCapabilities?.close && !this.rpc.closed) {
+    if (!this.codex && this.#native && this.capabilities?.sessionCapabilities?.close && !this.rpc.closed) {
       await this.rpc.call('session/close', { sessionId: this.#native }, 1500).catch(() => {});
     }
     return this.rpc.close();

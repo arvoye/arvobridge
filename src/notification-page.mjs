@@ -101,8 +101,8 @@ form.addEventListener('submit', async event => {
     if (response.ok || response.status === 409 || response.status === 410) {
       clearInterval(timer);
       expiry.textContent = response.ok ? '操作已记录' : '操作已结束';
-      updateStatus(response.ok ? (question ? '回答已提交。' : '审批决策已记录。') + '可返回原对话查看任务状态。'
-        : '此操作已结束。请返回原对话核对状态。', response.ok ? 'good' : '');
+      updateStatus(response.ok ? (question ? '回答已提交，' : '审批结果已记录，') + '可回原对话查看任务状态。'
+        : '该操作已结束，请回原对话核对状态。', response.ok ? 'good' : '');
     } else {
       const data = await response.json().catch(() => ({}));
       updateStatus('提交失败：' + (data.error?.message || response.status), 'bad');
@@ -110,7 +110,7 @@ form.addEventListener('submit', async event => {
       if (deadline > Date.now()) buttons.forEach(button => button.disabled = false);
     }
   } catch {
-    updateStatus('结果未确认。请刷新页面或回原对话核对。', 'bad');
+    updateStatus('提交结果未确认，请刷新页面或回原对话核对。', 'bad');
   } finally {
     form.removeAttribute('aria-busy');
   }

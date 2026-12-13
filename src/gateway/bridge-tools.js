@@ -19,7 +19,7 @@ export function buildPreviewResourceMeta(publicBaseUrl = '') {
       },
     },
     'openai/widgetPrefersBorder': true,
-    'openai/widgetDescription': 'Workbench Artifact Preview：在对话内嵌查看本机 Agent 生成的原图、多图缩略图切换、1:1 缩放、文档/代码预览、原件下载与快捷反馈讨论。',
+    'openai/widgetDescription': 'ArvoBridge 产物预览：在对话内浏览本机生成的原图、多图缩略图切换、1:1 缩放、局部标注、文档/代码预览、原件下载与快捷反馈讨论。',
     'openai/widgetCSP': {
       connect_domains: [],
       resource_domains: resourceDomains,
@@ -44,14 +44,8 @@ function classifyPreviewKind(mimeType, name) {
   return 'binary';
 }
 
-const agent = z.enum(['dsh', 'agy', 'codex', 'gemini', 'chatgpt']);
+const agent = z.enum(['dsh', 'agy', 'codex']);
 const supportedAgents = new Set(agent.options);
-const webAgent = z.enum(['gemini', 'chatgpt']);
-const webModes = {
-  gemini: ['deep_research', 'canvas', 'image_create', 'search', 'guided_learning'],
-  chatgpt: ['temporary'],
-};
-const webMode = z.enum(['deep_research', 'canvas', 'image_create', 'search', 'guided_learning', 'temporary']);
 const attachments = z.array(z.string().min(1).max(4096).refine(p => Boolean(p.trim()))).max(10);
 const id = z.string().regex(/^[a-z0-9-]{1,128}$/);
 const value = z.string().trim().min(1).max(256);
@@ -84,9 +78,19 @@ function enrichPublicLinks(value, publicBaseUrl) {
 const outputCap = 100000;
 const readOnly = { readOnlyHint: true };
 const invalid = message => new WorkbenchError('INVALID_ARGUMENTS', message);
-
-function checkWebMode(agentId, mode) {
-  if (mode !== undefined && !webModes[agentId]?.includes(mode)) throw invalid('web_mode 与所选 Agent 不匹配。');
+async function investigateWrite(request, key, error) {
+  if (error instanceof WorkbenchError) {
+    error.payload.client_request_id = key;
+    if (['WORKBENCH_TIMEOUT','WORKBENCH_UNAVAILABLE','WORKBENCH_SERVER_ERROR',
+         'WORKBENCH_INVALID_RESPONSE','STEER_UNCONFIRMED'].includes(error.payload.code)) {
+      error.payload.outcome = 'unknown';
+      try {
+        const receipt = await request('/api/dispatch-receipt', { query: { client_request_id: key }, timeout: 2500 });
+        if (receipt?.client_request_id === key && receipt.task_id) error.payload.receipt = receipt;
+      } catch { /* Missing receipts never prove that a write failed. */ }
+    }
+  }
+  throw error;
 }
 
 function requireSupportedAgent(agentId) {
@@ -167,7 +171,6 @@ function compactAgentView(agentRow, full = false) {
     out.quota_meta = restMeta;
   }
   if (out.prompt_limit !== undefined) delete out.prompt_limit;
-  if (out.web === false) delete out.web;
   if (out.process_metrics && !out.process_metrics.spawns && !out.process_metrics.active_connections) {
     delete out.process_metrics;
   }
@@ -256,7 +259,7 @@ function compactTaskView(task, full = false, { inboxList = false } = {}) {
       if (out.result && typeof out.result.text === 'string' && out.result.text.length > 140) {
         out.result = { ...out.result, text: out.result.text.slice(0, 139) + '…', truncated: true };
       }
-    } else if (out.progress && typeof out.progress === 'object' && !webModes[out.agent]) {
+    } else if (out.progress && typeof out.progress === 'object') {
       out.progress = stripEmpty({
         elapsed_ms: out.progress.elapsed_ms,
         liveness: out.progress.liveness?.state ?? out.progress.liveness,
@@ -382,7 +385,7 @@ function taskEvents(request, path, after_seq, limit) {
 
 export const tools = {
   workbench_overview: {
-    description: '查看 Workbench 健康、运行指标、三端 Agent 能力/额度/默认配置、项目列表及可选收件箱。',
+    description: '查看 ArvoBridge 健康状态、运行指标、本机 Agent 能力/额度/默认配置、项目列表及可选收件箱。',
     inputSchema: z.strictObject({
       project_id: id.optional(),
       probe_native: z.boolean().default(false).describe('主动探测 ACP 选项（会建空会话）。'),
@@ -455,20 +458,20 @@ export const tools = {
     },
   },
   workbench_sessions: {
-    description: '列出、读取、导入、压缩、原生分支(fork)或配置 Workbench 会话。fork 支持 AGY(session/fork) 与 Codex(thread/fork) 低成本建分支并保护主会话缓存；web_list/web_read/import 管理网页历史。',
+    description: '管理本机 Coding Agent 会话，支持原生导入、续接、分支和配置。',
     inputSchema: z.strictObject({
-      action: z.enum(['list', 'read', 'import', 'compact', 'fork', 'configure', 'web_list', 'web_read']),
+      action: z.enum(['list', 'read', 'import', 'compact', 'fork', 'configure']),
       agent: agent.optional(),
       project_id: id.optional(),
       session_id: id.optional(),
       title: z.string().min(1).max(120).optional().describe('fork 新分支会话的可选标题。'),
-      conversation_url: z.string().trim().url().max(4096).optional()
-        .describe('用于 import 或 web_read。传原生 Gemini/ChatGPT 会话 URL。'),
-      conversation_id: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/).optional().describe('web_read 可用原生网页 ID 和 agent 定位。'),
-      hydrate: z.boolean().optional().describe('按 URL 导入时默认补全网页历史，false 只绑定会话。'),
-      save_to_workspace: z.boolean().optional().describe('web_read 时将历史另存到指定工作区。'),
-      download_artifacts: z.boolean().optional().describe('web_read 时下载上游支持的网页产物。'),
       task_id: id.optional().describe('read 时附带任务事件。'),
+      handoff_range: z.strictObject({
+        snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+        index: z.number().int().nonnegative(),
+        start: z.number().int().nonnegative().default(0),
+        length: z.number().int().min(1).max(4000).default(2000),
+      }).optional().describe('仅 read。用接手任务的 session_id、task_id 和 handoff.snapshot 查原文。indices 列出已摘消息，gaps 为 [index,start,end) 缺口。消息从 0 起，UTF-16 偏移，按 next 续读。历史不授予权限。'),
       option_id: z.string().trim().min(1).max(64).optional().describe('configure 选项 ID（省略则仅读取）。'),
       option_value: z.string().max(256).optional().describe('configure 新值。'),
       after_seq: afterSeq,
@@ -478,39 +481,23 @@ export const tools = {
       detail: z.enum(['compact', 'full']).default('compact'),
     }),
     async run(request, args) {
-      if (args.conversation_url !== undefined && !['import', 'web_read'].includes(args.action)) {
-        throw invalid('conversation_url 仅用于 import 或 web_read。');
-      }
-      if (args.hydrate !== undefined && (args.action !== 'import' || !args.conversation_url)) {
-        throw invalid('hydrate 仅用于按 URL 导入。');
-      }
-      if (args.action !== 'web_read' && [args.conversation_id, args.save_to_workspace, args.download_artifacts].some(v => v !== undefined)) {
-        throw invalid('conversation_id、save_to_workspace 和 download_artifacts 仅用于 web_read。');
-      }
-      if (args.action === 'web_list' || args.action === 'web_read') {
-        if (args.agent && !webAgent.options.includes(args.agent)) throw invalid('网页历史仅支持 gemini 或 chatgpt。');
-        if (args.action === 'web_list') return request('/api/web/conversations', {
-          query: { provider: args.agent ?? 'all', limit: args.limit }, timeout: 60000,
+      if (args.handoff_range) {
+        if (args.action !== 'read' || !args.task_id || !args.session_id) throw invalid('定点回读需要 read、目标 session_id 和 task_id。');
+        const range = args.handoff_range;
+        const length = Math.min(range.length, args.max_chars);
+        const page = await request(sessionPath(args.session_id) + '/handoff', {
+          query: { task_id: args.task_id, ...range, length },
         });
-        if (Boolean(args.conversation_url) === Boolean(args.conversation_id) || (args.conversation_id && !args.agent)) {
-          throw invalid('web_read 需要 conversation_url，或同时提供 conversation_id 和 agent。');
-        }
-        const { messages, ...detail } = await request('/api/web/conversations/read', { method: 'POST', timeout: 90000,
-          body: { provider: args.agent, conversation_url: args.conversation_url, conversation_id: args.conversation_id,
-            project_id: args.project_id, save_to_workspace: args.save_to_workspace, download_artifacts: args.download_artifacts } });
-        return { ...detail, ...recentMessages(messages, args.turns, args.max_chars) };
+        if (page?.snapshot !== range.snapshot || page.index !== range.index || page.start !== range.start ||
+            typeof page.text !== 'string' || page.text.length > length) throw invalid('交接回读响应与请求不符。');
+        const { snapshot,index,role,start,text,total,next } = page;
+        return { snapshot,index,role,start,text,total,next };
       }
       if (args.action === 'list') return recentSessions(request, args);
       if (args.action === 'import') {
         if (!args.agent) throw invalid('import 需要 agent。');
-        const imported = await request('/api/sessions/import', { method: 'POST', timeout: args.conversation_url ? 90000 : 48000,
-          body: { agent: args.agent, project_id: args.project_id,
-            ...(args.conversation_url !== undefined ? { conversation_url: args.conversation_url } : {}),
-            ...(args.hydrate !== undefined ? { hydrate: args.hydrate } : {}) } });
-        if (args.conversation_url !== undefined && !imported?.session?.session_id) {
-          throw new WorkbenchError('WORKBENCH_WEB_IMPORT_UNAVAILABLE', '本机 Workbench 尚未加载网页会话导入功能。');
-        }
-        return imported;
+        return request('/api/sessions/import', { method: 'POST', timeout: 48000,
+          body: { agent: args.agent, project_id: args.project_id } });
       }
       if (!args.session_id) throw invalid(`${args.action} 需要 session_id。`);
       const path = sessionPath(args.session_id);
@@ -536,9 +523,9 @@ export const tools = {
     },
   },
   workbench_dispatch: {
-    description: '派发本机或网页 Agent 任务，支持本地图片原生视觉附件、AGY 原生斜杠命令(command)、Codex 快速档(service_tier=fast)/原生技能(skills)/原生评审(review)及网页模式。action=council 创建多 Agent 会诊。普通任务用 session_id 接续。',
+    description: '向本机 Coding Agent 派发任务，支持原生会话接续、跨 Agent 交接与多个独立任务。',
     inputSchema: z.strictObject({
-      action: z.enum(['dispatch', 'council']).optional(),
+      action: z.literal('dispatch').optional(),
       agent: agent.optional(),
       text: text.optional().describe('任务指令；仅 Codex 使用原生 review 参数时可省略。'),
       command: z.string().min(1).max(64).optional().describe('仅 AGY：调用实装的原生斜杠命令/技能（如 plan/code-review/grill-me/goal/boost/swarm）。'),
@@ -551,14 +538,6 @@ export const tools = {
         title: z.string().min(1).max(120).optional(),
         instructions: z.string().min(1).max(4000).optional(),
       }).optional().describe('仅 Codex：触发原生 review/start 代码评审（未提交改动/对比分支/指定提交/自定义说明）。'),
-      members: z.array(z.union([agent, z.strictObject({
-        agent, role: z.string().min(1).max(40).optional(), model: value.optional(),
-        reasoning_effort: value.optional(), web_mode: webMode.optional(), prompt_suffix: text.optional(),
-      })])).min(1).max(6).optional().describe('仅 Council，省略使用 ChatGPT 和 Gemini。'),
-      synthesize_by: z.union([agent, z.strictObject({
-        agent, model: value.optional(), reasoning_effort: value.optional(), prompt: text.optional(),
-        permission_mode: permissionMode.optional(),
-      })]).optional().describe('仅 Council，可选综合 Agent。'),
       attachments: attachments.optional().describe('工作区或 Workbench 目录内的本地文件路径，最多 10 个。'),
       project_id: id.optional().describe('项目 ID（支持内置独立临时区 scratch）。'),
       cwd: z.string().min(1).max(4096).refine(input => Boolean(input.trim()), 'cwd 不能为空白。').optional().describe('工作区绝对路径，须符合服务端配置的范围。'),
@@ -567,8 +546,6 @@ export const tools = {
       source_task_id: id.optional(),
       model: value.optional(),
       reasoning_effort: value.optional(),
-      web_mode: webMode.optional().describe('Gemini 支持 deep_research/canvas/image_create/search/guided_learning，ChatGPT 支持 temporary。以网页实际可用为准。'),
-      research_plan_approval: z.enum(['auto', 'manual']).optional().describe('仅 Gemini deep_research，manual 使用 workbench_control approve 确认研究计划。'),
       permission_mode: permissionMode.optional().describe('权限档位，省略按四层继承。'),
       sandbox: z.boolean().optional(),
       delivery: deliveryMode.optional().describe('忙碌策略：auto/queue/steer/interrupt/reject。'),
@@ -586,28 +563,12 @@ export const tools = {
       client_request_id: requestId.optional(),
       dry_run: z.boolean().optional(),
     }),
-    async run(request, { dry_run, action, members, synthesize_by, ...args }) {
-      if (action === 'council') {
-        const { text, project_id, cwd, source_session_id, source_task_id, attachments, wait_ms, notify, ...other } = args;
-        if (!text) throw invalid('Council 需要 text 议题。');
-        if (Object.values(other).some(v => v !== undefined)) throw invalid('Council 只接受议题、成员、综合 Agent、工作区、来源、附件、等待及通知参数。');
-        for (const member of members ?? []) {
-          if (typeof member === 'object') checkWebMode(member.agent, member.web_mode);
-        }
-        if (dry_run) return { dry_run: true, valid: true, validation: 'schema' };
-        return request('/api/web/council', { method: 'POST', timeout: Math.max(8000, (wait_ms ?? 0) + 12000),
-          body: { text, project_id, cwd, source_session_id, source_task_id, attachments, wait_ms, notify, members, synthesize_by } });
-      }
+    async run(request, { dry_run, action, ...args }) {
       if (!args.agent) throw invalid('普通派发需要 agent。');
       if (!args.text && !args.review) throw invalid('普通派发需要 text（或 Codex 原生 review）。');
       if (args.command !== undefined && args.agent !== 'agy') throw invalid('command 仅适用于 AGY。');
       if ((args.service_tier !== undefined || args.skills !== undefined || args.review !== undefined) && args.agent !== 'codex') {
         throw invalid('service_tier / skills / review 仅适用于 Codex。');
-      }
-      if (members !== undefined || synthesize_by !== undefined) throw invalid('members 和 synthesize_by 仅用于 Council。');
-      checkWebMode(args.agent, args.web_mode);
-      if (args.research_plan_approval !== undefined && args.web_mode !== 'deep_research') {
-        throw invalid('research_plan_approval 仅适用于 Gemini deep_research。');
       }
       if (dry_run) return { dry_run: true, valid: true, validation: 'schema' };
       const client_request_id = args.client_request_id ?? randomUUID();
@@ -620,32 +581,45 @@ export const tools = {
         });
         return { ...accepted, client_request_id };
       } catch (error) {
-        if (error instanceof WorkbenchError) error.payload.client_request_id = client_request_id;
-        throw error;
+        return investigateWrite(request, client_request_id, error);
       }
     },
   },
   workbench_poll: {
-    description: '用 task_id 查单任务、网页产物、增量进展（传入 after_seq 可按自己的游标读取），用 council_id 查会诊成员及综合结果，省略两者查看全局收件箱。',
+    description: '查询任务状态、事件或收件箱。可用派发请求键查回执。',
     inputSchema: z.strictObject({
       task_id: id.optional(),
-      council_id: id.optional(),
+      client_request_id: requestId.optional(),
       after_seq: z.number().int().nonnegative().optional(),
       since_event_id: z.number().int().nonnegative().optional().describe('收件箱增量游标；无新事件且无活跃任务时仅返回极简摘要。'),
       limit: z.number().int().min(1).max(100).default(20),
       max_chars: maxChars,
       output_offset: z.number().int().nonnegative().default(0),
       mark_read: z.boolean().optional().describe('用户主动阅读时传 true 以延后重复进度推送。'),
-      detail: z.enum(['compact', 'full']).default('compact'),
+      detail: z.enum(['compact', 'full', 'status']).default('compact').describe('status 仅查单任务状态，不取正文和事件，不推进游标。'),
     }),
-    async run(request, { task_id, council_id, after_seq, since_event_id, limit, max_chars, output_offset, mark_read, detail }, ctx) {
-      const full = detail === 'full';
-      if (council_id) {
-        if (task_id || output_offset || after_seq || since_event_id !== undefined || mark_read) {
-          throw invalid('会诊查询用 council_id 和 max_chars，成员分页及事件用其 task_id。');
-        }
-        return enrichPublicLinks(await request('/api/web/council/' + council_id, { query: { output_limit: max_chars } }), ctx?.publicBaseUrl);
+    async run(request, { task_id, client_request_id, after_seq, since_event_id, limit, max_chars, output_offset, mark_read, detail }, ctx) {
+      if (detail === 'status') {
+        if (!task_id || client_request_id || mark_read || after_seq !== undefined || since_event_id !== undefined || output_offset) throw invalid('status 仅限单任务无游标查询。');
+        const t = await request(taskPath(task_id), { query: { output_limit: 0 } });
+        requireSupportedAgent(t.agent);
+        const unknown = t.error?.code === 'OUTCOME_UNKNOWN' || t.status === 'unknown';
+        return {
+          task_id, session_id: t.session_id, agent: t.agent, status: t.status, stage: t.stage,
+          ...(unknown ? { outcome: 'unknown', retry_safe: false } : {}),
+          ...(t.error?.code ? { error_code: t.error.code } : {}),
+          ...(t.status === 'running' && !unknown ? { can_steer: t.can_steer === true } : {}),
+          ...(t.status === 'input_required' ? { pending: t.input?.type || 'check_inbox' } : {}),
+          ...(t.result ? { result_length: t.result.length } : {}),
+          ...(t.changed_files?.length ? { changed_count: t.changed_files.length } : {}),
+          ...(t.progress?.last_activity_at ? { last_activity_at: t.progress.last_activity_at } : {}),
+        };
       }
+      if (client_request_id) {
+        if (task_id || mark_read || after_seq !== undefined || since_event_id !== undefined || output_offset) throw invalid('回执查询仅使用请求键。');
+        return request('/api/dispatch-receipt', { query: { client_request_id } });
+      }
+      const full = detail === 'full';
       if (!task_id) {
         const inbox = await request('/api/inbox', { query: { limit: Math.min(limit, 50) } });
         if (
@@ -797,24 +771,16 @@ export const tools = {
       const task = await request(path, { query: { output_limit: 0 } });
       requireSupportedAgent(task.agent);
       if (action === 'cancel') return request(path + '/cancel', { method: 'POST' });
-      if (action === 'steer') {
-        if (!text) throw invalid('steer 需要非空 text。');
-        const result = await request(path + '/steer', { method: 'POST', body: { text, fallback, client_request_id } });
-        return withControlReceipt(result, action, task_id, text);
-      }
-      if (action === 'interrupt') {
-        if (!text) throw invalid('interrupt 需要非空 text。');
-        const result = await request('/api/tasks', {
-          method: 'POST',
-          body: {
-            agent: task.agent,
-            session_id: task.session_id,
-            text,
-            delivery: 'interrupt',
-            client_request_id: client_request_id ?? randomUUID(),
-          },
-        });
-        return withControlReceipt(result, action, task_id, text);
+      if (action === 'steer' || action === 'interrupt') {
+        if (!text) throw invalid(action + ' 需要非空 text。');
+        const key = client_request_id ?? randomUUID();
+        const steer = action === 'steer';
+        const body = steer ? { text, fallback, client_request_id: key }
+          : { agent: task.agent, session_id: task.session_id, text, delivery: 'interrupt', client_request_id: key };
+        try {
+          const result = await request(steer ? path + '/steer' : '/api/tasks', { method: 'POST', body });
+          return withControlReceipt({ ...result, client_request_id: key }, action, task_id, text);
+        } catch (error) { return investigateWrite(request, key, error); }
       }
       if (action === 'approve') {
         const resolved = normalizeApproveDecision(decision ?? choice);
@@ -823,6 +789,9 @@ export const tools = {
       }
       if (action === 'answer') {
         if (!input_id) throw invalid('answer 需要 input_id。');
+        if (choice !== undefined || decision !== undefined) {
+          throw invalid('answer 请使用 answers 或 elicitation_action，审批选择仅用于 approve。');
+        }
         return request(path + '/answer', {
           method: 'POST',
           body: { input_id, answers, action: elicitation_action, content },
@@ -832,7 +801,7 @@ export const tools = {
     },
   },
   workbench_notifications: {
-    description: '查看(list)、详情(detail)、确认已读(ack)、推送与订阅状态(status)或发送不启动 Agent 的明确标记测试通知(test_push)。',
+    description: '查看(list)、详情(detail)、确认已读(ack)、查推送与订阅状态(status)或发送明确标记的测试通知(test_push，不启动 Agent)。',
     inputSchema: z.strictObject({
       action: z.enum(['list', 'detail', 'ack', 'status', 'test_push']).default('list'),
       consumer: z.string().regex(/^[A-Za-z0-9._:-]{1,64}$/).default('dot'),
@@ -889,7 +858,7 @@ export const tools = {
 
   workbench_file: {
     title: '本机文件直读、原件下载与反向上传',
-    description: '直接读取或交换已授权工作区文件。读取不进入命令审批流程。action=list 浏览/查找项目文件；action=read 直接读取文本/代码/图片(ImageContent)/PDF/Office(DOCX/XLSX/PPTX)供当前模型理解；action=share 签发短时 HTTPS 原件下载链接（逐字节保真，可选 push_to_phone 经 ntfy 附件卡片推到手机）；action=receive 把当前 ChatGPT 对话里用户上传的附件（通过 openai/fileParams）直接保存到本机项目；action=upload_ticket 生成通用手机上传页链接（任何手机浏览器/Gemini 均可直接向电脑传文件）；action=ticket_status 查看票据下载或已上传文件回执。',
+    description: '浏览、直读或双向传输已授权工作区文件（直读不触发命令审批；不用于编辑代码或文本）：list 列目录；read 直读文本/代码/图片(ImageContent)/PDF/Office(DOCX/XLSX/PPTX)；share 签发短时 HTTPS 原件下载链（逐字节保真，可选 push_to_phone 经 ntfy 推到手机）；receive 通过 openai/fileParams 保存当前聊天附件到本机；upload_ticket 生成通用手机上传页；ticket_status 查下载或上传回执。',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     _meta: {
       'openai/fileParams': ['file'],
@@ -1050,7 +1019,7 @@ export const tools = {
 
   workbench_preview: {
     title: '在对话内嵌预览本机图片与产物',
-    description: '打开交互式内嵌预览组件（ui://workbench/preview.html），让用户在当前对话直接浏览本机 Agent 生成的单张/多张原图（缩略图切换、1:1 放大、高清/100%原图按需加载、原件下载及快捷提修改意见），并自然延伸支持 Markdown/代码/PDF/Office 产物预览。支持传 path、paths 数组、dir（可配 pattern 如 "v2-*.png"）或 task_id 自动聚合。初始仅返回精简元数据，不占模型上下文。',
+    description: '打开交互式内嵌预览组件（ui://workbench/preview.html），在对话内浏览本机生成的单张/多张原图（缩略图切换、1:1 放大、高清/100%原图按需加载、局部标注、原件下载与快捷提修改意见）及 Markdown/代码/PDF/Office 产物。支持 path、paths、dir（可配 pattern）或 task_id 自动聚合；初始仅返回轻量元数据，不占模型上下文。',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     _meta: {
       ui: {
@@ -1072,7 +1041,7 @@ export const tools = {
       pattern: z.string().max(120).optional().describe('配合 dir 使用的文件名通配符（例如 "v2-*.png"）。'),
       task_id: id.optional().describe('按已完成任务 ID 自动搜集该任务生成/改动的文件与图片，并自动关联原开发会话。'),
       source_session_id: id.optional().describe('可选关联的来源开发会话 ID，供局部修改意见直接续接原会话。'),
-      source_agent: agent.optional().describe('可选关联的来源 Agent（agy/codex/dsh/chatgpt/gemini）。'),
+      source_agent: agent.optional().describe('可选关联的来源 Agent（agy/codex/dsh）。'),
       title: z.string().max(120).optional().describe('自定义预览标题。'),
       initial_index: z.number().int().min(0).max(11).optional().describe('初始聚焦索引（0-based）。'),
     },
@@ -1101,9 +1070,6 @@ export const tools = {
           ...(task.agent ? { agent: task.agent } : {}),
           ...(task.title ? { title: task.title } : {}),
         };
-        for (const img of task.web_artifacts?.images || []) {
-          if (img?.local_path) targetPaths.push(img.local_path);
-        }
         for (const f of task.changed_files || []) {
           if (typeof f === 'string' && f.trim()) targetPaths.push(f.trim());
         }
@@ -1184,7 +1150,7 @@ export const tools = {
             },
             timeout: 20000,
           });
-          if (thumb?.data_url) {
+          if (thumb?.data_url && (!it.sha256 || thumb.sha256 === it.sha256)) {
             inlineThumbs[it.rel_path] = {
               data_url: thumb.data_url,
               width: thumb.width,
@@ -1267,34 +1233,3 @@ export const tools = {
     },
   },
 };
-
-// Keep legacy implementation available to explicitly opted-in deployments.
-export function activeTools(definitions) {
-  const { workbench_dispatch: dispatch, workbench_poll: poll, workbench_sessions: sessions } = definitions;
-  const localAgent = z.enum(['dsh', 'agy', 'codex']).optional();
-  return {
-    ...definitions,
-    workbench_dispatch: {
-      ...dispatch,
-      description: '向本机 Coding Agent 派发任务，支持原生会话接续、跨 Agent 交接与多个独立任务。',
-      inputSchema: dispatch.inputSchema.omit({
-        members: true, synthesize_by: true, web_mode: true, research_plan_approval: true,
-      }).extend({ action: z.literal('dispatch').optional(), agent: localAgent }),
-    },
-    workbench_sessions: {
-      ...sessions,
-      description: '管理本机 Coding Agent 会话，支持原生导入、续接、分支和配置。',
-      inputSchema: sessions.inputSchema.omit({
-        conversation_url: true, conversation_id: true, hydrate: true, save_to_workspace: true, download_artifacts: true,
-      }).extend({
-        action: z.enum(['list', 'read', 'import', 'compact', 'fork', 'configure']),
-        agent: localAgent,
-      }),
-    },
-    workbench_poll: {
-      ...poll,
-      description: '查看任务快照、按游标读取事件，或查看全局收件箱。',
-      inputSchema: poll.inputSchema.omit({ council_id: true }),
-    },
-  };
-}

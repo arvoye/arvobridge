@@ -116,7 +116,6 @@ export async function startFullStack(env = process.env) {
     manualApproval,
     publicBaseUrl,
     pushEnv,
-    archivedFeatures: env.WORKBENCH_ARCHIVED_FEATURES === '1',
     deferStartupNotifications: true,
   });
 
@@ -181,7 +180,7 @@ export async function runSmoke() {
   try {
     mkdirSync(workDir);
     mkdirSync(home);
-    // The daemon, adapters and gateway also read process.env directly. Start them
+    // The daemon and gateway also read process.env directly. Start them
     // in a clean process so both configuration and runtime discovery stay isolated.
     const systemEnv = process.platform === 'win32'
       ? { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR }
@@ -277,7 +276,6 @@ async function runCli() {
   if (command === 'check') {
     const files = [
       ...collectJsFiles(join(repoRoot, 'src')),
-      ...collectJsFiles(join(repoRoot, 'adapters')),
       ...collectJsFiles(join(repoRoot, 'scripts')),
       ...collectJsFiles(join(repoRoot, 'test')),
     ];

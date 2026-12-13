@@ -349,9 +349,12 @@ function scanAgyBrain(brainDir, source, existingNatives, projects, limit, inferP
   return out;
 }
 
-function getCodexRolloutMap(codexHome) {
+function getCodexRolloutMap(codexHome, requested) {
   const now = Date.now();
-  if (codexRolloutCache.home === codexHome && codexRolloutCache.expires > now) return codexRolloutCache.map;
+  if (codexRolloutCache.home === codexHome && codexRolloutCache.expires > now &&
+      (!requested || codexRolloutCache.map.has(requested))) {
+    return codexRolloutCache.map;
+  }
   const sessionsRoot = join(codexHome, 'sessions');
   const map = new Map();
   if (existsSync(sessionsRoot)) {
@@ -376,6 +379,57 @@ function getCodexRolloutMap(codexHome) {
   }
   codexRolloutCache = { home: codexHome, expires: now + 15_000, map };
   return map;
+}
+
+export function parseCodexTurnEvidence(content, { turnId, startedAt, finishedAt } = {}) {
+  // A legacy task has no stored turn id. Only use a single completed turn within its execution window.
+  if (!turnId && !(Number.isFinite(startedAt) && Number.isFinite(finishedAt))) return null;
+  let current;
+  const matches = [];
+  for (const line of content.split(/\r?\n/)) {
+    let row;
+    try { row = JSON.parse(line); } catch { continue; }
+    const p = row?.payload;
+    if (!p) continue;
+    if (row.type === 'event_msg' && p.type === 'task_started') {
+      current = { id: p.turn_id, messages: [] };
+    } else if (row.type === 'turn_context' && typeof p.turn_id === 'string') {
+      if (current?.id !== p.turn_id) current = { id: p.turn_id, messages: [] };
+      current.at ??= Date.parse(row.timestamp);
+      const effort = p.reasoning_effort ?? p.effort ?? p.collaboration_mode?.settings?.reasoning_effort;
+      current.runtime = {
+        model: typeof p.model === 'string' && p.model ? p.model : null,
+        reasoning_effort: typeof effort === 'string' && effort ? effort : null,
+        source: 'codex_turn_context',
+      };
+    } else if (current && row.type === 'response_item' && p.type === 'message' && p.role === 'assistant') {
+      const text = (p.content ?? []).filter(item => item.type === 'output_text' && typeof item.text === 'string')
+        .map(item => item.text).join('');
+      if (text.trim()) current.messages.push({ phase: p.phase, text });
+    } else if (current && row.type === 'event_msg' && p.type === 'task_complete' && p.turn_id === current.id) {
+      if (turnId ? turnId === current.id
+        : current.at >= startedAt && Date.parse(row.timestamp) <= finishedAt) matches.push(current);
+      current = null;
+    }
+  }
+  if (matches.length !== 1) return null;
+  const { runtime, messages } = matches[0];
+  return {
+    ...(runtime?.model || runtime?.reasoning_effort ? { runtime } : {}),
+    final: messages.findLast(item => item.phase === 'final_answer')?.text ?? null,
+    output: messages.map(item => item.text).join('\n\n'),
+  };
+}
+
+export function readCodexTurnEvidence(native, { rolloutPath, env = process.env, ...match } = {}) {
+  if (typeof native !== 'string' || !UUID_RE.test(native)) return null;
+  try {
+    const home = env.USERPROFILE || env.HOME || homedir();
+    const codexHome = env.WORKBENCH_CODEX_HOME || env.CODEX_HOME || join(home, '.codex');
+    const file = rolloutPath || getCodexRolloutMap(codexHome, native.toLowerCase()).get(native.toLowerCase());
+    if (!file) return null;
+    return parseCodexTurnEvidence(readTailUtf8(file, 2 * 1024 * 1024), match);
+  } catch { return null; }
 }
 
 function parseCodexRollout(text, mtimeMs = 0) {
@@ -473,7 +527,9 @@ function scanCodexIndex(codexHome, existingNatives, projects, limit) {
   const sorted = [...latest.values()]
     .sort((a, b) => (b.last_task_at || 0) - (a.last_task_at || 0))
     .slice(0, limit);
-  const rollouts = getCodexRolloutMap(codexHome);
+  // An index append can precede the 15s directory cache expiry. Refresh at most
+  // once for this list, never once per matching historical row.
+  const rollouts = getCodexRolloutMap(codexHome, sorted[0]?.native_session_id);
   for (const entry of sorted) {
     const rolloutPath = rollouts.get(entry.native_session_id);
     if (!rolloutPath) continue;
@@ -705,7 +761,7 @@ export function readNativeSession(sessionId, { projects = [], env = process.env,
 
   if (parsed.source === 'codex-native') {
     const codexHome = env.WORKBENCH_CODEX_HOME || env.CODEX_HOME || join(home, '.codex');
-    const rolloutPath = getCodexRolloutMap(codexHome).get(parsed.native);
+    const rolloutPath = getCodexRolloutMap(codexHome, parsed.native).get(parsed.native);
     if (!rolloutPath) return null;
     let st;
     try { st = statSync(rolloutPath); } catch { return null; }

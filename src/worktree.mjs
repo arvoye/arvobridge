@@ -7,7 +7,7 @@ import { canonicalPathForCreate } from './paths.mjs';
 /**
  * Fair Reader-Writer lock per canonical workspace + strict FIFO per session.
  * - Same sessionId ALWAYS serializes strictly (protects native session DB / rollout write locks).
- * - Multiple 'read' tasks (read_only / plan / web) on different sessions in the same workspace run concurrently.
+ * - Multiple 'read' tasks (read_only / plan) on different sessions in the same workspace run concurrently.
  * - Any 'write' task acquires exclusive workspace access and blocks subsequent readers/writers until done (no writer starvation).
  */
 export class WorkspaceLockManager {

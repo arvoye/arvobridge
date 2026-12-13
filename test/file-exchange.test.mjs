@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import vm from 'node:vm';
+import { FileTicketStore, resolveAuthorizedFile } from '../src/file-exchange.mjs';
+import { createWorkbenchTicketProxy } from '../src/gateway/ticket-proxy.js';
 import { createWorkbenchServer } from '../src/server.mjs';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
@@ -267,4 +270,279 @@ with zipfile.ZipFile(p / "deck.pptx", "w") as zf:
   const upHtmlRes = await fetch(base + upTicket.upload_path);
   const upHtml = await upHtmlRes.text();
   assert.ok(upHtml.indexOf('.card{background:#fff') < upHtml.indexOf('@media(prefers-color-scheme:dark)'), 'upload page dark media query must follow .card');
+});
+
+test('mobile upload page counts each file once and distinguishes ok, explicit failure, and unconfirmed outcomes', async () => {
+  const store = new FileTicketStore();
+  const html = store.renderUploadPageHtml({
+    projectName: 'demo',
+    targetRelDir: '.workbench-inbox',
+    maxFiles: 10,
+    uploaded: [],
+  });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'upload page should include inline script');
+  const scriptCode = scriptMatch[1];
+  assert.ok(scriptCode.includes('!/^\\s*</.test(raw)'), 'inline script must preserve literal /\\s*</ regex');
+
+  async function runUploadScenario(files, fetchImpl) {
+    const rows = [];
+    let changeHandler = null;
+    const fi = {
+      files,
+      value: 'selected',
+      addEventListener(event, fn) {
+        if (event === 'change') changeHandler = fn;
+      },
+    };
+    const status = { textContent: '' };
+    const slots = { textContent: '' };
+    const list = {
+      prepend(node) {
+        rows.unshift(node);
+      },
+    };
+    const document = {
+      getElementById(id) {
+        if (id === 'fi') return fi;
+        if (id === 'status') return status;
+        if (id === 'slots') return slots;
+        if (id === 'list') return list;
+        return null;
+      },
+      createElement(tag) {
+        return { tag, className: '', textContent: '' };
+      },
+    };
+    const context = vm.createContext({
+      document,
+      location: { pathname: '/f/' + 'a'.repeat(64) },
+      fetch: fetchImpl,
+      encodeURIComponent,
+      Math,
+    });
+    vm.runInContext(scriptCode, context);
+    assert.equal(typeof changeHandler, 'function');
+    const pending = changeHandler();
+    assert.equal(fi.disabled, true);
+    await pending;
+    assert.equal(fi.disabled, rows.some(r => r.className === 'row warn') || slots.textContent.includes('名额已用完'));
+    return { statusText: status.textContent, rows, clearedValue: fi.value, disabled: fi.disabled };
+  }
+
+  // 1. All succeeded with valid server receipt contract
+  const okRun = await runUploadScenario(
+    [{ name: 'a.txt', size: 120, type: 'text/plain' }, { name: 'b.png', size: 2048, type: 'image/png' }],
+    async (_url, init) => {
+      const name = decodeURIComponent(init.headers['X-Filename']);
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            saved: true,
+            filename: name,
+            rel_path: '.workbench-inbox/' + name,
+            bytes: init.body.size,
+            sha256: '0123456789abcdef'.repeat(4),
+          });
+        },
+      };
+    },
+  );
+  assert.equal(okRun.rows.length, 2);
+  assert.ok(okRun.rows.every(r => r.className === 'row ok'));
+  assert.equal(okRun.statusText, '全部上传成功（2 个文件），可回到对话让 AI 处理刚传的文件。');
+  assert.equal(okRun.clearedValue, '');
+
+  // 2. Explicit HTTP failures (JSON error + plain text 404)
+  let failCall = 0;
+  const failRun = await runUploadScenario(
+    [{ name: 'big.bin', size: 60_000_000, type: '' }, { name: 'late.txt', size: 10, type: 'text/plain' }],
+    async () => {
+      failCall++;
+      if (failCall === 1) {
+        return {
+          ok: false,
+          status: 413,
+          async text() { return JSON.stringify({ error: { code: 'FILE_TOO_LARGE', message: '文件超过 50 MB 上限' } }); },
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        async text() { return '文件票据不存在或已过期'; },
+      };
+    },
+  );
+  assert.equal(failRun.rows.length, 2);
+  assert.ok(failRun.rows.every(r => r.className === 'row err'));
+  assert.match(failRun.rows[1].textContent, /文件超过 50 MB 上限/);
+  assert.match(failRun.rows[0].textContent, /文件票据不存在或已过期/);
+  assert.equal(failRun.statusText, '上传失败（2 个文件均未保存），请查看下方原因后重试。');
+
+  // 3. Regression: 200 with malformed/incomplete receipt must be counted ONCE as unconfirmed (never double-counted)
+  let badOkCall = 0;
+  const unconfirmedRun = await runUploadScenario(
+    ['missing-sha', 'short-sha', 'wrong-size', 'html-proxy'].map(name => ({ name, size: 512, type: 'image/png' })),
+    async () => {
+      badOkCall++;
+      if (badOkCall === 1) {
+        return {
+          ok: true,
+          status: 200,
+          async text() { return JSON.stringify({ saved: true, rel_path: '.workbench-inbox/missing-sha.png', bytes: 512 }); },
+        };
+      }
+      if (badOkCall <= 3) return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ saved: true, rel_path: '.workbench-inbox/image.png',
+            bytes: badOkCall === 2 ? 512 : 511, sha256: badOkCall === 2 ? 'abc' : 'a'.repeat(64) });
+        },
+      };
+      return {
+        ok: true,
+        status: 200,
+        async text() { return '<html><body>proxy page</body></html>'; },
+      };
+    },
+  );
+  assert.equal(unconfirmedRun.rows.length, 4);
+  assert.ok(unconfirmedRun.rows.every(r => r.className === 'row warn'));
+  assert.equal(unconfirmedRun.statusText, '上传结果待核对（4 个文件），请回到对话确认是否已保存。');
+
+  // 4. Mixed batch: 1 ok + 1 explicit fail + 1 network error + 1 missing saved:true -> 4 rows total, each counted once
+  let mixCall = 0;
+  const mixedRun = await runUploadScenario(
+    [
+      { name: 'ok.txt', size: 64, type: 'text/plain' },
+      { name: 'denied.txt', size: 64, type: 'text/plain' },
+      { name: 'dropped.txt', size: 64, type: 'text/plain' },
+      { name: 'weird.txt', size: 64, type: 'text/plain' },
+    ],
+    async () => {
+      mixCall++;
+      if (mixCall === 1) {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              saved: true,
+              rel_path: '.workbench-inbox/ok.txt',
+              bytes: 64,
+              sha256: 'fedcba9876543210'.repeat(4),
+            });
+          },
+        };
+      }
+      if (mixCall === 2) {
+        return {
+          ok: false,
+          status: 409,
+          async text() { return JSON.stringify({ error: { code: 'MAX_FILES_REACHED', message: '该上传票据已达最大文件数上限' } }); },
+        };
+      }
+      if (mixCall === 3) {
+        throw new Error('Failed to fetch');
+      }
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            saved: false,
+            rel_path: '.workbench-inbox/weird.txt',
+            bytes: 64,
+            sha256: 'fedcba9876543210'.repeat(4),
+          });
+        },
+      };
+    },
+  );
+  assert.equal(mixedRun.rows.length, 4);
+  assert.equal(mixedRun.rows.filter(r => r.className === 'row ok').length, 1);
+  assert.equal(mixedRun.rows.filter(r => r.className === 'row err').length, 1);
+  assert.equal(mixedRun.rows.filter(r => r.className === 'row warn').length, 2);
+  assert.equal(mixedRun.statusText, '上传结束（成功 1 个，失败 1 个，结果待核对 2 个），请查看下方记录并回到对话核对。');
+
+  // Test the actual edge's ambiguous response as well as external proxy statuses.
+  const proxy = createWorkbenchTicketProxy({ fetchFn: async () => { throw new Error('response lost'); } });
+  const proxyStatuses = [502, 503, 504, 520, 521, 522, 523, 524, 500];
+  let proxyCall = 0;
+  const proxyRun = await runUploadScenario(
+    proxyStatuses.map(code => ({ name: 'html-' + code + '.bin', size: 128, type: 'application/octet-stream' })),
+    async () => {
+      const code = proxyStatuses[proxyCall++];
+      if (code === 503) return proxy(new Request('http://localhost/f/' + 'a'.repeat(64), { method: 'POST' }));
+      return new Response('  \n  <!doctype html><html><body>Proxy Error</body></html>', { status: code });
+    },
+  );
+  assert.equal(proxyRun.rows.length, proxyStatuses.length);
+  assert.equal(proxyRun.rows.filter(r => r.className === 'row warn').length, 8);
+  assert.equal(proxyRun.rows.filter(r => r.className === 'row err').length, 1);
+  for (const [index, code] of proxyStatuses.slice(0, -1).entries()) {
+    assert.match(proxyRun.rows.at(-1 - index).textContent, new RegExp('结果待核对.*HTTP ' + code));
+  }
+  assert.equal(proxyRun.rows[0].textContent, '失败（html-500.bin）：HTTP 500');
+  assert.equal(proxyRun.statusText, '上传结束（失败 1 个，结果待核对 8 个），请查看下方记录并回到对话核对。');
+});
+
+test('resolveAuthorizedFile reports PATH_OUTSIDE_ROOT for non-canonical outside paths while blocking in-root junctions as SYMLINK_BLOCKED', t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'wb-path-scope-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const allowed = join(root, 'allowed');
+  const outsideReal = join(root, 'outside-real');
+  const outsideAlias = join(root, 'outside-alias');
+  const inRootJunction = join(allowed, 'linked-out');
+  const intoRoot = join(root, 'linked-in');
+  const withinRoot = join(allowed, 'linked-within');
+  mkdirSync(allowed);
+  mkdirSync(outsideReal);
+  writeFileSync(join(outsideReal, 'secret.txt'), 'outside');
+  mkdirSync(join(allowed, 'docs'));
+  const valid = join(allowed, 'docs', 'public.txt');
+  writeFileSync(valid, 'inside');
+  symlinkSync(outsideReal, outsideAlias, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkSync(outsideReal, inRootJunction, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkSync(join(allowed, 'docs'), intoRoot, process.platform === 'win32' ? 'junction' : 'dir');
+  symlinkSync(join(allowed, 'docs'), withinRoot, process.platform === 'win32' ? 'junction' : 'dir');
+
+  assert.equal(readFileSync(resolveAuthorizedFile(join('docs', 'public.txt'), { baseCwd: allowed }).real, 'utf8'), 'inside');
+  for (const alias of [intoRoot, withinRoot]) {
+    assert.throws(() => resolveAuthorizedFile(join(alias, 'public.txt'), { baseCwd: allowed }),
+      err => err?.status === 403 && err?.code === 'SYMLINK_BLOCKED');
+  }
+
+  assert.throws(
+    () => resolveAuthorizedFile(join(outsideAlias, 'secret.txt'), { baseCwd: allowed }),
+    err => err?.status === 403 && err?.code === 'PATH_OUTSIDE_ROOT',
+  );
+  assert.throws(
+    () => resolveAuthorizedFile(join(inRootJunction, 'secret.txt'), { baseCwd: allowed }),
+    err => err?.status === 403 && err?.code === 'SYMLINK_BLOCKED',
+  );
+});
+
+test('simultaneous uploads preserve separate files and enforce ticket quota', async t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'arvo-concurrent-upload-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const store = new FileTicketStore();
+  for (const max of [1,2]) {
+    const x = store.createUploadTicket({projectCwd:tmp,maxFiles:max});
+    let n=0,release;const gate=new Promise(r=>release=r);
+    async function submit(ch){
+      let status;
+      const req={method:'POST',headers:{'x-filename':'same'+max+'.txt'},async *[Symbol.asyncIterator](){if(++n===2)release();await gate;yield Buffer.from(ch)}};
+      await store.handleHttp(req,{writeHead(s){status=s},end(){}},{pathname:x.upload_path});
+      return status;
+    }
+    assert.deepEqual((await Promise.all([submit('a'),submit('b')])).sort(),max===1?[200,409]:[200,200]);
+    const st=store.statusByPrefix(x.ticket_id);
+    assert.equal(st.uploaded.length,max);
+    assert.equal(new Set(st.uploaded.map(x=>x.rel_path)).size,max);
+    for(const item of st.uploaded)assert.equal(sha256(readFileSync(join(tmp,item.rel_path))),item.sha256);
+  }
 });

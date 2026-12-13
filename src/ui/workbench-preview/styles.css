@@ -665,3 +665,25 @@ html, body {
     display: none;
   }
 }
+
+#app [hidden] {display:none!important}
+#compare:not([hidden]) {display:flex;gap:8px;min-width:0}
+#peek {min-width:0;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;touch-action:none;user-select:none;-webkit-touch-callout:none}
+#peek:active,#batch {color:var(--accent);background:var(--accent-soft)}
+#ghost {position:absolute;inset:0;margin:auto}
+.peeking #hero-img,.peeking #pin-marker {visibility:hidden}
+#warning {color:var(--danger);font-size:14px}
+#review {max-width:min(92%,520px);color:var(--text);background:var(--bg);border:1px solid var(--border);border-radius:16px}
+#review::backdrop {background:#07192980}
+#batchText {font-size:14px;max-height:48vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#review form {display:flex;justify-content:space-between}
+@media (pointer:coarse) {#compare button,#batch,#review button,#fb-send,#fb-input {height:44px}}
+#app .peeking::after {content:"参照";position:absolute;top:10px;left:10px;background:#102435df;color:white;padding:5px 12px;border-radius:18px}
+#app .stage-wrap:has(.is-pin-mode) .nav-arrow {display:none}
+#app .stage-wrap:has(.peeking) .hud-pill {visibility:hidden}
+#app .stage-wrap:has(.peeking) .nav-arrow {display:none}
+#app .stage-wrap:has(.peeking) .stage-hud {visibility:hidden}
+#app .stage-wrap:has(.peeking) .stage-canvas {pointer-events:none}
+#app .stage-wrap.is-zoomed .nav-arrow {visibility:hidden}
+#app .shell:has(#review[open]) .feedback-bar {pointer-events:none}
+#app .shell {overflow-y:auto}

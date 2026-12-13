@@ -338,9 +338,6 @@ export function classifyTaskLiveness(runtime, jobStatus, now = Date.now(), confi
   const silentMs = Math.max(0, now - lastActivity);
   const silenceThresholdMs = config.silence_threshold_ms ?? (config.silence_threshold_min * 60_000);
   const toolSilenceThresholdMs = config.tool_silence_threshold_ms ?? (config.tool_silence_threshold_min * 60_000);
-  if (runtime?.web && silentMs < silenceThresholdMs) {
-    return { state: runtime.web.state, label: runtime.web.summary, silent_ms: silentMs, last_activity_at: lastActivity };
-  }
   const activeTools = runtime?.activeTools ? [...runtime.activeTools.values()] : [];
 
   if (activeTools.length > 0) {
@@ -547,11 +544,6 @@ export class TaskProgressTracker {
     const at = Number.isFinite(evt.at) ? evt.at : this.#now();
     if (at > this.#runtime.lastActivityAt) this.#silenceSent = false;
     this.#runtime.lastActivityAt = Math.max(this.#runtime.lastActivityAt, at);
-    if (evt.kind === 'web_status' && evt.web) {
-      this.#runtime.web = evt.web;
-      this.#syncJobSnapshot();
-      return;
-    }
     if (evt.kind === 'thought') {
       this.#runtime.lastThoughtAt = at;
     } else if (evt.kind === 'tool_start') {

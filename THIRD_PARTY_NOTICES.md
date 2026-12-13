@@ -21,7 +21,7 @@ The runtime dependencies are recorded in `package-lock.json`. The licenses of pa
 | `mcp-oauth-server` | `1.1.0` | MIT | OAuth code exchange, DCR, refresh and revocation in the optional gateway OAuth routes |
 | `express` / `express-rate-limit` | `5.3.0` / `8.7.5` | MIT | Routing and rate limits for the optional OAuth endpoints |
 
-Node.js, agent CLIs, Git, optional Playwright, and Python with its optional extractors are installed separately. The optional preview build uses esbuild (MIT).
+Node.js, agent CLIs, Git and Python with its optional extractors are installed separately. The optional preview build uses esbuild (MIT).
 
 ## 2. Functional Foundations & Open Protocols (Independent Implementations)
 
@@ -37,4 +37,3 @@ During early exploration and design (`v0.1` through `v0.5`), the following open-
 - **[ds-harness-remote](https://github.com/liguobao/ds-harness-remote)**: Studied restricted loopback preview and port authorization design during v0.1 architecture evaluation.
 - **[harness-remote](https://github.com/giuliastro/harness-remote)**: Reference for cross-agent session handoff selection patterns.
 - **[Vibex](https://github.com/vibex-ai/vibex)**, **[rovai-ai](https://github.com/murray17/rovai-ai)**, **[agent-bridge](https://github.com/xiaohuzai/agent-bridge)**: Early design references for local agent integration and session operations.
-- **[ai-browser-bridge](https://github.com/YosefHayim/ai-browser-bridge)** & **[browser-ai-bridge](https://github.com/jeffrey-nz/browser-ai-bridge)**: Optional external browser-bridge compatibility and upstream web DOM failure-mode research (`adapters/browser.mjs` implements submission, turn baselines, Markdown extraction, and split-lock multi-tab concurrency independently).

@@ -1,12 +1,8 @@
+import { buildContext, readRange } from './handoff-context.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from 'node:path';
-import { conversation, conversationUrl, listWebConversations as cdpListWebConversations, readWebConversation as cdpReadWebConversation } from '../adapters/browser.mjs';
-import { supportedWebModes } from '../adapters/browser-options.mjs';
-import { withUiMutex } from '../adapters/web-lock.mjs';
-import { webSessions } from '../adapters/web-sessions.mjs';
 import { AgentConnection, discover, samePath } from './agents.mjs';
 import { ApprovalTicketStore } from './approval-tickets.mjs';
 import { CodexRuntimeError, findCodex } from './codex-runtime.mjs';
@@ -24,17 +20,19 @@ import {
 } from './file-exchange.mjs';
 import { cleanupHandoffFile, resolveExplicitHandoffFile, sweepStaleHandoffFiles, writeTempHandoffFile } from './handoff.mjs';
 import { agyPermissionModeFromAcpMode, DELIVERY_MODES, harnessCapabilities, normalizePermissionMode, resolvePermissionProfile } from './harness-capabilities.mjs';
-import { LEGACY_WEB_LIMIT, TEXT_LIMIT, useDirectBrowser } from './limits.mjs';
+import { TEXT_LIMIT } from './limits.mjs';
+
+const archivedAgent = id => ['gemini', 'chatgpt'].includes(id);
 import { NotificationStore } from './notifications.mjs';
 import { cleanReadableTitle, DEFAULT_NOTIFICATION_CONFIG, extractFinalConclusion, extractRecentActivities, extractStageUpdate, normalizeNotificationConfig, TaskProgressTracker } from './progress-notifier.mjs';
 import { PushNotifier, WORKBENCH_EVENT_CATALOG } from './push-notifier.mjs';
 import { canonicalPathForCreate, hasGit, isInside, isWithin, pathKey, projectDirectories, projectRoots } from './paths.mjs';
-import { detectAgyNativeAppDataDir, listNativeSessions, parseNativeSessionId, readNativeSession } from './native-sessions.mjs';
+import { detectAgyNativeAppDataDir, listNativeSessions, parseNativeSessionId, readCodexTurnEvidence, readNativeSession } from './native-sessions.mjs';
 import { createEmptyProject, existingProjectDirectory, projectDirectoryName } from './project-area.mjs';
 import { createAgyQuotaReader, createDshQuotaReader } from './quotas.mjs';
 import { detectTaskCacheAnomaly, QuotaAlertTracker } from './quota-alerts.mjs';
 import { Store } from './store.mjs';
-import { addEvent, approvalStatus, classifyTaskError, taskStatus, taskView, terminalStatuses } from './tasks.mjs';
+import { addEvent, approvalStatus, classifyTaskError, taskError, taskStatus, taskView, terminalStatuses } from './tasks.mjs';
 import { createIsolatedWorktree, removeIsolatedWorktree, WorkspaceLockManager } from './worktree.mjs';
 
 export class RequestError extends Error {
@@ -96,8 +94,6 @@ export class Workbench {
   #configuring = new Set();
   #nativeDsh = new Set();
   #locks = new WorkspaceLockManager();
-  #usageTimer;
-  #saveTimer;
   #warmupTimer;
   #quotaResetTimer;
   #closing = false;
@@ -119,13 +115,11 @@ export class Workbench {
   constructor(stateDir, cwd, custom = () => [], {
     manualApproval = process.env.WORKBENCH_TRUST_MODE !== 'full' || process.env.WORKBENCH_APPROVAL_MODE === 'manual',
     strictOperator = false,
-    archivedFeatures = false,
     publicBaseUrl,
     pushEnv, pushFetch, pushRetryDelaysMs, deferStartupNotifications = false,
     projectRoots: configuredRoots = process.env.WORKBENCH_PROJECT_ROOTS, approvalTimeoutMs, idleTimeoutMs, newProjectRoots = [] } = {}) {
     this.stateDir = stateDir;
     this.custom = custom;
-    this.archivedFeatures = archivedFeatures;
     this.manualApproval = manualApproval;
     this.strictOperator = Boolean(strictOperator);
     const testIsolatedPush = pushEnv === undefined && Boolean(process.env.NODE_TEST_CONTEXT || process.env.WORKBENCH_DISABLE_PUSH === '1');
@@ -242,7 +236,7 @@ export class Workbench {
     if (event.type === 'task.question_required') {
       const pending = this.#questions.get(event.task_id)?.[0];
       const view = pending?.view;
-      if (view?.input_id === event.input?.input_id && view?.category === 'user_input'
+      if (view?.input_id === event.input?.input_id && (view?.category === 'user_input' || view?.mobileConfirmation === true)
         && view.questions?.length && view.questions.every(q => !q.is_secret)) {
         return this.publicBaseUrl + '/a/' + this.tickets.issue(view);
       }
@@ -275,15 +269,20 @@ export class Workbench {
     if (!this.#storedProjectAllowed(this.#jobProjectId(job))) return null;
     const task = this.describeTask(job, 0);
     const session = this.data.sessions.find(item => item.id === job.sessionId);
-    task.model ??= session?.model ?? null;
     const answer = task.finished_at ? job.answer || '' : '';
-    const conclusion = answer && (extractFinalConclusion(answer, 2400, { explicitOnly: true }) ||
-      (task.status === 'completed' ? extractFinalConclusion(answer, 2400) : extractStageUpdate(answer).stage_summary));
+    const native = task.finished_at && job.agentId === 'codex' &&
+      (!job.nativeTurnId || !job.runtimeModel) && readCodexTurnEvidence(session?.native, {
+        turnId: job.nativeTurnId, startedAt: job.startedAt, finishedAt: job.finishedAt,
+      });
+    task.runtime_model = job.runtimeModel ?? native?.runtime ?? null;
+    const conclusion = native?.final ?? (job.nativeTurnId ? answer : answer && (task.status === 'completed'
+      ? extractFinalConclusion(answer, 2400, { includeFullText: true }) : extractStageUpdate(answer).stage_summary));
+    const executionOutput = task.finished_at ? (job.executionOutput ?? (native?.final ? native.output : answer)) : '';
     return {
       event, task,
       stage_detail: !task.finished_at ? job.stageDetail : null,
-      result: conclusion ? redactSecrets(conclusion) : null,
-      output: answer ? redactSecrets(extractFinalConclusion(answer, 6000, { includeFullText: true })) : null,
+      result: conclusion ? redactSecrets(conclusion.slice(0, 6000)) : null,
+      output: executionOutput ? redactSecrets(extractFinalConclusion(executionOutput, 6000, { includeFullText: true })) : null,
       activities: (job.events || []).slice(-50).map(({ at, stage, summary }) => ({ at, stage, summary })),
     };
   }
@@ -394,7 +393,7 @@ export class Workbench {
     const job = this.data.jobs.find(j => j.id === taskId);
     if (!job) return false;
     job.progress = { ...(job.progress || {}), last_user_read_at: Date.now() };
-    this.#scheduleSave();
+    this.store.scheduleProgress(400);
     return true;
   }
 
@@ -460,11 +459,12 @@ export class Workbench {
     return {
       pid: process.pid,
       uptime_s: Math.round(process.uptime()),
-      archived_features_enabled: this.archivedFeatures,
       rss_mb: Math.round((mem.rss / 1048576) * 10) / 10,
       heap_used_mb: Math.round((mem.heapUsed / 1048576) * 10) / 10,
       cpu_user_ms: Math.round(cpu.user / 1000),
       cpu_system_ms: Math.round(cpu.system / 1000),
+      state_writes: this.store.writes, state_bytes_written: this.store.bytes,
+      state_write_reasons: { ...this.store.reasons },
       active_connections: activeConnections,
       running_tasks: this.#running.size,
       queued_tasks: queuedTasks,
@@ -499,7 +499,7 @@ export class Workbench {
     const isApproval = type === 'task.approval_required';
     const interactionPath = isApproval ? (input?.interaction_path ?? input?.approval_path ?? null) : null;
     const interactionUrl = isApproval ? (input?.interaction_url ?? input?.approval_url ?? null) : null;
-    const finalConclusionShort = job.answer ? extractFinalConclusion(job.answer, 400) : '';
+    const finalConclusionShort = job.answer ? (job.nativeTurnId ? job.answer.slice(0, 400) : extractFinalConclusion(job.answer, 400)) : '';
     const entry = this.notifications.record({
       type,
       at: Date.now(),
@@ -529,7 +529,7 @@ export class Workbench {
 
   notificationStatus() {
     const agentOverrides = {};
-    for (const key of ['agy', 'codex', 'dsh', 'chatgpt', 'gemini']) {
+    for (const key of ['agy', 'codex', 'dsh']) {
       if (this.data.defaults?.[key]?.notifications) {
         agentOverrides[key] = this.data.defaults[key].notifications;
       }
@@ -616,28 +616,10 @@ export class Workbench {
 
   #record(job, stage, summary, input) {
     addEvent(job, stage, summary, input);
-    if (stage === 'tool') this.#scheduleSave();
-    else {
-      this.#flushScheduledSave();
-      this.store.save();
-    }
+    if (stage === 'tool' || stage === 'responding') this.store.scheduleProgress();
+    else this.store.save(stage);
     this.events.emit(job.id);
     this.#emitGlobal(job, stage, summary, input);
-  }
-
-  #scheduleSave() {
-    if (this.#closing || this.#saveTimer) return;
-    this.#saveTimer = setTimeout(() => {
-      this.#saveTimer = undefined;
-      try { this.store.save(); }
-      catch (error) { console.error('Failed to save debounced store:', error.code || 'WRITE_FAILED'); }
-    }, 400).unref();
-  }
-
-  #flushScheduledSave() {
-    if (!this.#saveTimer) return;
-    clearTimeout(this.#saveTimer);
-    this.#saveTimer = undefined;
   }
 
   #recordUsage(session, usage) {
@@ -648,7 +630,7 @@ export class Workbench {
     });
     session._justReconnected = false;
     session.contextUsage = usage;
-    this.#usageTimer ??= setTimeout(() => this.#saveUsage(), 500).unref();
+    this.store.scheduleProgress();
   }
 
   #recordCompaction(session, event) {
@@ -659,27 +641,18 @@ export class Workbench {
       ...(session.options?.model ? { model_before: session.options.model } : {}),
     });
     if (saved && !saved.after_usage) session._pendingCompactionEventId = saved.event_id;
-    this.#usageTimer ??= setTimeout(() => this.#saveUsage(), 500).unref();
+    this.store.scheduleProgress();
   }
 
   #recordCacheMetrics(session, metrics) {
     if (this.#closing || !session || !metrics) return;
     session.cacheMetrics = metrics;
-    this.#usageTimer ??= setTimeout(() => this.#saveUsage(), 500).unref();
+    this.store.scheduleProgress();
   }
 
   #contextObservability(session) {
     if (!session) return null;
     return buildContextObservability(session, { agyAppDataDir: this.#resolveAgyAppDataDir(session) });
-  }
-
-  #saveUsage() {
-    this.#flushScheduledSave();
-    if (!this.#usageTimer) return;
-    clearTimeout(this.#usageTimer);
-    this.#usageTimer = undefined;
-    try { this.store.save(); }
-    catch (error) { console.error('Failed to save session context usage:', error.code || 'WRITE_FAILED'); }
   }
 
   #schedule(workspace, action, { sessionId = null, mode = 'write' } = {}) {
@@ -779,11 +752,11 @@ export class Workbench {
     const { cwd } = this.project(projectId);
     const useSwr = staleOk && !probe;
     return Promise.all(this.agents().filter(spec => !agentId || spec.id === agentId).map(async spec => {
-      const { id, name, enabled, installed, web = false, protocol } = spec;
+      const { id, name, enabled, installed, protocol } = spec;
       const found = enabled && installed;
-      const entry = { id, name, enabled, installed, protocol, web,
+      const entry = { id, name, enabled, installed, protocol,
         runtime_state: !enabled ? 'disabled' : !installed ? 'unavailable' : 'available' };
-      const check = !this.projectAreaReadOnly && found && !web && (probe || (!health && protocol === 'codex'));
+      const check = !this.projectAreaReadOnly && found && (probe || (!health && protocol === 'codex'));
       const key = JSON.stringify([id, cwd]);
       const [observed, agyQuota, dshQuota] = await Promise.all([
         check ? this.#probe(spec, cwd, health ? 'health' : 'catalog', { staleOk: useSwr }) : {},
@@ -794,7 +767,7 @@ export class Workbench {
       if (observed.error) entry.error = { code: 'PROBE_FAILED', message: observed.error };
       if (enabled && spec.diagnostic) entry.error = { code: 'AGENT_UNAVAILABLE', message: spec.diagnostic };
       if (!health) {
-        entry.prompt_limit = web && !useDirectBrowser ? LEGACY_WEB_LIMIT : TEXT_LIMIT;
+        entry.prompt_limit = TEXT_LIMIT;
         entry.models = observed.models || [];
         entry.options = observed.options || (found ? this.#catalogs.get(key) ?? this.#catalogs.get(id) ?? [] : []);
         if (id === 'agy') {
@@ -864,8 +837,7 @@ export class Workbench {
   }
 
   agents() {
-    const agents = discover(this.custom(), this.data.disabled, this.stateDir);
-    return this.archivedFeatures ? agents : agents.filter(agent => !agent.web);
+    return discover(this.custom(), this.data.disabled, this.stateDir);
   }
 
   agent(id, ready = true) {
@@ -1249,6 +1221,7 @@ export class Workbench {
   }
 
   sessionSummary(session, lastTaskAt) {
+    if (archivedAgent(session.agentId)) return { session_id: session.id, agent: session.agentId, project_id: session.projectId, title: session.title, archived: true };
     const active = this.#running.get(session.id)?.id ?? null;
     const queued = (this.#sessionQueues.get(session.id) ?? []).map(job => job.id);
     const effective = this.#effectivePermissionsForSession(session);
@@ -1264,7 +1237,6 @@ export class Workbench {
     return { session_id: session.id, project_id: session.projectId, agent: session.agentId, title: displayTitle,
       cwd: this.project(session.projectId).cwd, active_task_id: active,
       native_session_id: session.native ?? null,
-      ...this.#webSessionLink(session),
       ...(resumeCmd ? { resume_command: resumeCmd } : {}),
       ...(session.agentId === 'agy' ? { app_data_dir: appDataDir ?? 'antigravity-cli', ide_visible: appDataDir === 'antigravity' } : {}),
       ...(queued.length ? { queued_task_ids: queued, queued_count: queued.length } : {}),
@@ -1387,21 +1359,6 @@ export class Workbench {
     this.data.sessions.push(session);
     this.store.save();
     return session;
-  }
-
-  #webSessionLink(session) {
-    if (!session?.native || !['gemini', 'chatgpt'].includes(session.agentId)) return {};
-    try {
-      const { url } = webSessions(this.stateDir, session.agentId).read(session.native);
-      const link = conversationUrl(url, session.agentId);
-      return link ? { conversation_url: link } : {};
-    } catch { return {}; }
-  }
-
-  #webLockContext() {
-    const port = process.env.WEBASK_PORT || '9222';
-    const lockPath = process.env.WEBASK_LOCK || join(homedir(), '.ai-browser-bridge', 'workbench-' + port + '.lock');
-    return { port, lockDir: dirname(lockPath) };
   }
 
   #resolveAttachments(projectCwd, rawAttachments) {
@@ -1651,180 +1608,9 @@ export class Workbench {
     return st;
   }
 
-  async listWebConversations({ provider = 'all', limit = 25 } = {}) {
-    this.#requireExecution();
-    if (!useDirectBrowser) throw new RequestError('列举网页会话需要 Playwright CDP 模式', 409, 'WEB_CDP_REQUIRED');
-    const providers = provider === 'all' ? ['chatgpt', 'gemini'] : [provider];
-    if (!providers.every(p => ['chatgpt', 'gemini'].includes(p))) {
-      throw new RequestError('provider 仅支持 chatgpt、gemini 或 all', 400, 'INVALID_PROVIDER');
-    }
-    const { port, lockDir } = this.#webLockContext();
-    const withUiLock = fn => withUiMutex(lockDir, port, fn);
-    const settled = await Promise.all(providers.map(async p => {
-      try {
-        return { provider: p, conversations: await cdpListWebConversations({ provider: p, limit, withUiLock }), error: null };
-      } catch (error) {
-        return { provider: p, conversations: [], error: error.message };
-      }
-    }));
-    const conversations = settled.flatMap(s => s.conversations);
-    const errors = Object.fromEntries(settled.filter(s => s.error).map(s => [s.provider, s.error]));
-    return { conversations, ...(Object.keys(errors).length ? { errors } : {}) };
-  }
-
-  async readWebConversation({ provider, url, conversationId, projectId, saveToWorkspace = false, downloadArtifacts = false } = {}) {
-    this.#requireExecution();
-    if (!useDirectBrowser) throw new RequestError('读取网页会话需要 Playwright CDP 模式', 409, 'WEB_CDP_REQUIRED');
-    let resolvedProvider = provider;
-    if (!resolvedProvider && url) {
-      if (conversation(url, 'chatgpt')) resolvedProvider = 'chatgpt';
-      else if (conversation(url, 'gemini')) resolvedProvider = 'gemini';
-    }
-    if (!['chatgpt', 'gemini'].includes(resolvedProvider)) {
-      throw new RequestError('请提供有效的 provider (chatgpt|gemini) 或匹配的原生网页会话 URL', 400, 'INVALID_CONVERSATION_URL');
-    }
-    const { port, lockDir } = this.#webLockContext();
-    const withUiLock = fn => withUiMutex(lockDir, port, fn);
-    const project = projectId ? this.project(projectId) : this.project('local');
-    const artifactDir = downloadArtifacts ? join(this.#internalDirectory('artifacts'), `read-${resolvedProvider}-${Date.now()}`) : undefined;
-    const harvested = await cdpReadWebConversation({
-      provider: resolvedProvider,
-      url,
-      conversationId,
-      artifactDir,
-      withUiLock,
-    });
-    let saved = null;
-    if (saveToWorkspace) {
-      const importDir = join(project.cwd, '.workbench-imports');
-      const safeId = String(harvested.conversation_id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'session';
-      const filename = `${resolvedProvider}-${safeId}.md`;
-      const fullPath = resolveAuthorizedFile(join(importDir, filename), { baseCwd: project.cwd, mustExist: false });
-      mkdirSync(dirname(fullPath), { recursive: true });
-      const mdLines = [
-        '---',
-        `source: ${resolvedProvider}`,
-        `conversation_id: ${harvested.conversation_id}`,
-        `url: ${harvested.url}`,
-        `title: ${JSON.stringify(harvested.title)}`,
-        `harvested_at: ${new Date().toISOString()}`,
-        `citations_count: ${harvested.citations?.length || 0}`,
-        '---',
-        '',
-        `# ${harvested.title}`,
-        '',
-      ];
-      if (harvested.research_report) {
-        mdLines.push('## Deep Research 完整报告', '', harvested.research_report, '');
-      }
-      if (harvested.canvas) {
-        mdLines.push('## Canvas 内容', '', harvested.canvas, '');
-      }
-      if (harvested.messages?.length) {
-        mdLines.push('## 对话记录', '');
-        for (const m of harvested.messages) {
-          mdLines.push(`### ${m.role === 'user' ? 'User' : 'Assistant'}`, '', m.text, '');
-        }
-      }
-      if (harvested.citations?.length) {
-        mdLines.push('## 引用来源', '');
-        for (const c of harvested.citations) mdLines.push(`- [${c.title}](${c.url})`);
-        mdLines.push('');
-      }
-      writeFileSync(fullPath, mdLines.join('\n'), 'utf8');
-      saved = { full_path: fullPath, rel_path: relative(project.cwd, fullPath).replace(/\\/g, '/') };
-    }
-    return { ...harvested, ...(saved ? { saved } : {}) };
-  }
-
-  async importSessions(projectId, agentId, url, { hydrate = true } = {}) {
+  async importSessions(projectId, agentId) {
     this.#requireExecution();
     const { cwd } = this.project(projectId);
-    if (url !== undefined) {
-      if (!this.archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
-      const link = conversationUrl(url, agentId);
-      if (!link) throw new RequestError('请输入与 Agent 匹配的原生网页会话 URL', 400, 'INVALID_CONVERSATION_URL');
-      const spec = this.agent(agentId);
-      if (!useDirectBrowser) throw new RequestError('导入网页 URL 需要 Playwright CDP 模式', 409, 'WEB_CDP_REQUIRED');
-      const files = webSessions(this.stateDir, agentId);
-      const conversationId = conversation(link, agentId);
-      const matches = files.list().flatMap(id => {
-        const session = files.read(id);
-        return session.conversationId === conversationId ? [{ id, ...session }] : [];
-      });
-      const tracked = this.data.sessions.find(s => s.agentId === agentId && matches.some(match => match.id === s.native));
-      const existing = matches.find(match => match.id === tracked?.native) ?? matches[0];
-      if ((tracked && tracked.projectId !== projectId) || (existing && !samePath(existing.cwd, cwd))) {
-        throw new RequestError('网页会话已关联其他工作区', 409, 'WEB_SESSION_PROJECT_MISMATCH');
-      }
-      let harvested = null;
-      const shouldHydrate = hydrate !== false && !(tracked && this.#running.has(tracked.id)) && (!existing || !existing.messages?.length);
-      if (shouldHydrate && !process.env.NODE_TEST_CONTEXT) {
-        try {
-          const { port, lockDir } = this.#webLockContext();
-          harvested = await cdpReadWebConversation({
-            provider: agentId,
-            url: link,
-            conversationId,
-            withUiLock: fn => withUiMutex(lockDir, port, fn),
-          });
-        } catch {}
-      }
-      const hydratedMessages = harvested
-        ? [
-          ...(harvested.messages || []),
-          ...(harvested.research_report && !harvested.messages?.some(m => m.text?.includes(harvested.research_report.slice(0, 80)))
-            ? [{ role: 'assistant', text: harvested.research_report }] : []),
-        ]
-        : null;
-      if (existing && !existing.pending && !(tracked && this.#running.has(tracked.id))) {
-        const current = files.read(existing.id);
-        const changed = !current.url || (hydratedMessages?.length && !current.messages?.length);
-        if (changed) {
-          files.save(existing.id, {
-            ...current,
-            url: link,
-            ...(harvested?.title ? { title: harvested.title } : {}),
-            ...(hydratedMessages?.length ? { messages: hydratedMessages, updatedAt: new Date().toISOString() } : {}),
-            ...(harvested?.citations?.length ? { lastArtifacts: { citations: harvested.citations, ...(harvested.canvas ? { canvas: harvested.canvas } : {}) } } : {}),
-          });
-        }
-      }
-      if (tracked) {
-        if (harvested?.title && tracked.title.endsWith('· 已有会话')) {
-          tracked.title = cleanReadableTitle(harvested.title, 60) || tracked.title;
-          this.store.save();
-        }
-        return {
-          imported: 0,
-          hydrated: Boolean(hydratedMessages?.length),
-          messages_count: hydratedMessages?.length ?? existing?.messages?.length ?? 0,
-          citations_count: harvested?.citations?.length ?? 0,
-          session: this.sessionSummary(tracked),
-        };
-      }
-      const native = existing?.id ?? randomUUID();
-      if (!existing) {
-        files.save(native, {
-          cwd: resolve(cwd),
-          conversationId,
-          url: link,
-          ...(harvested?.title ? { title: harvested.title } : {}),
-          messages: hydratedMessages ?? [],
-          ...(hydratedMessages?.length ? { updatedAt: new Date().toISOString() } : {}),
-          ...(harvested?.citations?.length ? { lastArtifacts: { citations: harvested.citations, ...(harvested.canvas ? { canvas: harvested.canvas } : {}) } } : {}),
-        });
-      }
-      const title = harvested?.title ? (cleanReadableTitle(harvested.title, 60) || (spec.name + ' · 已有会话')) : (spec.name + ' · 已有会话');
-      const session = this.createSession(projectId, agentId, { native, title });
-      return {
-        imported: 1,
-        hydrated: Boolean(hydratedMessages?.length),
-        messages_count: hydratedMessages?.length ?? existing?.messages?.length ?? 0,
-        citations_count: harvested?.citations?.length ?? 0,
-        session: this.sessionSummary(session),
-      };
-    }
     const connection = new AgentConnection(this.agent(agentId), cwd);
     let imported = 0;
     try {
@@ -1843,6 +1629,7 @@ export class Workbench {
   }
 
   async #load(session) {
+    if (archivedAgent(session.agentId)) return [...(session.replay || [])];
     if (!session.native) return [];
     this.#requireExecution();
     const { cwd } = this.project(session.projectId);
@@ -1919,7 +1706,7 @@ export class Workbench {
       }
     }
     return { session: this.sessionSummary(session), messages, history_error: historyError ?? null,
-      history_scope: ['gemini', 'chatgpt'].includes(session.agentId) ||
+      history_scope: archivedAgent(session.agentId) ||
         ((session.replay || session.agentId === 'dsh') && !this.#nativeDsh.has(id)) ? 'workbench' : 'native' };
   }
 
@@ -2080,6 +1867,16 @@ export class Workbench {
     if (!question || question.view.input_id !== inputId || this.#closing || question.job.cancelPending || question.expired()) {
       throw new RequestError('该提问已失效', 409, 'INPUT_EXPIRED');
     }
+    if (question.view.category === 'elicitation') {
+      const raw = reply?.answers?.elicitation;
+      const choice = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+      const decision = reply?.decision;
+      if (decision !== undefined && decision !== 'deny') throw new RequestError('请使用明确的提问回复操作');
+      const action = reply?.action ?? (decision === 'deny' ? 'decline' : choice);
+      if (!['accept', 'decline', 'cancel'].includes(action) || (raw !== undefined && choice !== action)
+        || (decision === 'deny' && action !== 'decline')) throw new RequestError('请明确接受或拒绝');
+      reply = action === 'accept' ? { action, content: reply.content ?? (raw === undefined ? reply.answers : {}) } : { action };
+    }
     if (!question.finish(reply, 'answered')) throw new RequestError('回答提交失败', 503);
   }
 
@@ -2101,6 +1898,12 @@ export class Workbench {
     const record = this.getApprovalTicket(token);
     if (!record) throw new RequestError('该审批链接已失效或已使用', 409, 'INPUT_EXPIRED');
     if (record.kind === 'question') {
+      if (record.view.category === 'elicitation') {
+        if (!record.view.mobileConfirmation) throw new RequestError('该表单仅支持原对话', 403);
+        if (Object.keys(payload ?? {}).some(k => k !== 'answers') || Object.keys(payload?.answers ?? {}).some(k => k !== 'elicitation')) {
+          throw new RequestError('只允许一个确认选项');
+        }
+      }
       const submitted = payload?.answers;
       if (!submitted || typeof submitted !== 'object' || Array.isArray(submitted)) throw new RequestError('需要回答问题');
       const answers = Object.create(null);
@@ -2172,22 +1975,32 @@ export class Workbench {
     return this.describeTask(job, 8000);
   }
 
-  #nativeHandoffPrefix(sourceId, projects) {
-    const handoff = this.#readNativeSession(sourceId, projects);
-    return this.#handoffPrefix(sourceId, handoff?.messages);
+  // Internal only. Rebuild the same authorized view without opening a CLI.
+  #handoffView(id, project, taskId, bound) {
+    if (parseNativeSessionId(id)) {
+      if (taskId) throw new RequestError('原生记录缺少可靠的任务边界，请指定经核对的文件', 409, 'HANDOFF_SCOPE');
+      const read = this.#readNativeSession(id, this.projects());
+      if (!read?.session?.cwd || canonicalPathKey(read.session.cwd) !== canonicalPathKey(project.cwd)) {
+        throw new RequestError('无法确认来源属于目标工作区', 403, 'HANDOFF_SCOPE');
+      }
+      if (read.history_error) throw new RequestError('来源读取失败', 409, 'HANDOFF_UNAVAILABLE');
+      return { messages: read.messages, title: read.session.title, changedFiles: [] };
+    }
+    const local = this.session(id);
+    if (local.projectId !== project.id) throw new RequestError('来源项目不匹配', 403, 'HANDOFF_SCOPE');
+    return this.#buildTrackedHandoffData(local, taskId, bound);
   }
 
-  #handoffPrefix(sourceId, messages) {
-    const turns = messages?.slice(-6) ?? [];
-    if (!turns.length) return '';
-    let budget = 6000;
-    const lines = [];
-    for (let i = turns.length - 1; i >= 0 && budget > 0; i--) {
-      const piece = `[${turns[i].role}] ${turns[i].text.slice(0, 1200)}`;
-      lines.unshift(piece.slice(0, budget));
-      budget -= lines[0].length + 1;
+  readHandoffRange(jobId, range) {
+    const job = this.getJob(jobId);
+    const project = this.project(job.projectId);
+    if (!job.handoff?.snapshot || job.handoff.snapshot !== range?.snapshot) {
+      throw new RequestError('交接引用不匹配', 409, 'HANDOFF_STALE');
     }
-    return `[来自会话 ${sourceId} 的最近上下文]\n${lines.join('\n')}\n\n[当前新指令]\n`;
+    const id = job.sourceSessionId;
+    const view = this.#handoffView(id, project, job.fromJobId, job.handoff);
+    try { return readRange(id, view.messages, range); }
+    catch { throw new RequestError('来源已变化、缺失或区间无效，请重新核对', 409, 'HANDOFF_STALE'); }
   }
 
   #dequeueSessionJob(sessionId, job) {
@@ -2205,10 +2018,52 @@ export class Workbench {
     return idx >= 0 ? idx + 1 : null;
   }
 
+  dispatchReceipt(key) {
+    if (!key) throw new RequestError('需要 client_request_id', 400);
+    const job = this.data.jobs.find(j => j.requestId === key || j.steers?.some(s => s.id === key));
+    if (!job) throw new RequestError('未找到派发回执', 404, 'RECEIPT_NOT_FOUND');
+    if (this.#restrictWorkspaces) this.project(this.#jobProjectId(job));
+    const item = job.steers?.find(s => s.id === key);
+    return { task_id: job.id, session_id: job.sessionId, status: taskStatus(job),
+      queue_position: this.#queuePosition(job), client_request_id: key,
+      ...(job.handoff ? { handoff: job.handoff } : {}),
+      ...(job.status === 'unknown' ? { outcome: 'unknown', retry_safe: false, error: taskError(job) } : {}),
+      ...(item?.status === 'pending' ? { outcome: 'unknown', retry_safe: false } : {}),
+      ...(item ? { steer_status: item.status, steered: item.status === 'accepted' } : {}) };
+  }
+
+  #guardSteer(job, connection, fallback) {
+    if (job.cancelPending) throw new RequestError('回合正在取消', 409, 'STEER_UNAVAILABLE');
+    if (fallback !== 'queue' && ['starting','running'].includes(job.status) &&
+        (connection?.codex || ['codex','agy'].includes(job.agentId)) &&
+        (job.status !== 'running' || !connection?.canSteer)) {
+      throw new RequestError('尚未确认可插入回合，未发送。请查 can_steer 或明确选择排队', 409, 'STEER_UNAVAILABLE');
+    }
+  }
+
   async dispatch(input) {
     const delivery = input.delivery ?? (this.strictOperator ? 'reject' : 'auto');
     if (!DELIVERY_MODES.has(delivery)) throw new RequestError('delivery 无效: ' + delivery);
+    const key = input.requestId;
+    const dispatchHash = key && createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    const priorSteer = key && this.data.jobs.find(j => j.steers?.some(s => s.id === key));
+    if (priorSteer) {
+      const record = priorSteer.steers.find(s => s.id === key);
+      if (record.dispatchHash !== dispatchHash) throw new RequestError('请求键已被使用', 409, 'IDEMPOTENCY_CONFLICT');
+      if (record.status !== 'accepted') throw new RequestError('追加指令结果待核对', 409, 'STEER_UNCONFIRMED');
+      return { ...this.dispatchReceipt(key), reused: true, delivery_applied: 'native_steer' };
+    }
     if (delivery === 'steer' && input.sessionId) {
+      const prior = key && this.data.jobs.find(j => j.requestId === key);
+      if (prior) {
+        if (prior.originalDispatchHash !== dispatchHash && prior.fingerprint !== dispatchHash) {
+          throw new RequestError('请求键已被使用', 409, 'IDEMPOTENCY_CONFLICT');
+        }
+        return { ...this.dispatchReceipt(key), reused: true };
+      }
+      if (input.fromSessionId || input.handoffFile) {
+        throw new RequestError('原地插入不能携带交接，请使用 queue', 400, 'HANDOFF_UNSUPPORTED');
+      }
       const parsed = parseNativeSessionId(input.sessionId);
       const target = parsed
         ? this.data.sessions.find(s => (parsed.source === 'agy-ide' ? s.continuedFrom === input.sessionId : s.native?.toLowerCase() === parsed.native))
@@ -2216,8 +2071,9 @@ export class Workbench {
       const active = target && this.#running.get(target.id);
       if (active && ['running', 'input_required', 'starting'].includes(active.status)) {
         const connection = this.#connections.get(target.id)?.connection;
+        this.#guardSteer(active, connection, input.fallback);
         if (active.status === 'running' && connection?.canSteer) {
-          await this.steer({ jobId: active.id, requestId: input.requestId ?? randomUUID(), text: input.text });
+          await this.steer({ jobId: active.id, requestId: key ?? randomUUID(), text: input.text, dispatchHash });
           const snapshot = input.waitMs ? await this.waitForTask(active.id, input.waitMs) : this.describeTask(active, 0);
           return {
             ...snapshot,
@@ -2231,7 +2087,7 @@ export class Workbench {
         if (input.fallback === 'reject' || this.strictOperator) {
           throw new RequestError('该 Agent 当前不支持执行中原地插入，请改用 delivery=queue 顺延排队或 delivery=interrupt 中断改向', 409, 'STEER_UNAVAILABLE');
         }
-        const queued = this.send({ ...input, delivery: 'queue' });
+        const queued = this.send({ ...input, delivery: 'queue', originalDispatchHash: dispatchHash });
         return {
           ...queued,
           queued: true,
@@ -2239,6 +2095,7 @@ export class Workbench {
           reason: '该 Agent 不支持回合中原地插入，已自动顺延排队，当前回合结束后立即执行',
         };
       }
+      if (!active) throw new RequestError('目标回合已结束或不存在，未启动新任务', 409, 'STEER_UNAVAILABLE');
     }
     const accepted = this.send({ ...input, delivery });
     if (input.waitMs > 0) {
@@ -2248,16 +2105,32 @@ export class Workbench {
     return accepted;
   }
 
-  #buildTrackedHandoffData(localFrom, fromJobId) {
-    const sourceJob = fromJobId ? this.data.jobs.find(j => j.id === fromJobId) : null;
+  #buildTrackedHandoffData(localFrom, fromJobId, bound) {
+    const sourceJob = fromJobId ? this.data.jobs.find(j => j.id === fromJobId && j.sessionId === localFrom.id) : null;
+    if (fromJobId && !sourceJob) throw new RequestError('来源任务不匹配', 409, 'HANDOFF_SCOPE');
     const cached = this.#views.get(localFrom.id) ?? localFrom.replay ?? [];
-    const jobMessages = !cached.length
-      ? this.data.jobs.filter(j => j.sessionId === localFrom.id && j.answer).slice(-4).map(j => ({ role: 'assistant', text: j.answer }))
-      : [];
+    let messages = sourceJob ? cached.filter(m => m.jobId === fromJobId) : cached;
+    // Reopening AGY can drop job labels and add a native /plan prefix. Only an
+    // existing receipt may recover an exact, complete window. Never infer a new task boundary.
+    if (sourceJob && localFrom.agentId === 'agy' && bound?.snapshot && !messages.length
+      && cached.length === bound.visible && cached.length && cached.every(m => !m.jobId)) {
+      const exact = rows => {
+        try { readRange(localFrom.id, rows, { snapshot: bound.snapshot, index: 0, length: 1 }); return true; }
+        catch { return false; }
+      };
+      if (exact(cached)) messages = cached;
+      else if (cached[0].role === 'user' && cached[0].text?.startsWith('/plan ')) {
+        const plain = [{ ...cached[0], text: cached[0].text.slice(6) }, ...cached.slice(1)];
+        if (exact(plain)) messages = plain;
+      }
+    }
+    if (!messages.length || !messages.some(m => m.role === 'user' && m.text?.trim())) {
+      throw new RequestError('缺少来源用户消息，请先核对原会话或指定交接文件', 409, 'HANDOFF_UNAVAILABLE');
+    }
     return {
       sourceAgent: localFrom.agentId,
-      title: localFrom.title,
-      messages: cached.length ? cached : jobMessages,
+      title: sourceJob?.title ?? localFrom.title,
+      messages,
       changedFiles: sourceJob?.changedFiles ?? [],
     };
   }
@@ -2274,7 +2147,7 @@ export class Workbench {
         throw new RequestError('幂等键已用于不同请求', 409, 'IDEMPOTENCY_CONFLICT');
       }
       if (this.#restrictWorkspaces) this.project(this.#jobProjectId(prior));
-      return { task_id: prior.id, session_id: prior.sessionId, status: taskStatus(prior), reused: true };
+      return { ...this.dispatchReceipt(requestId), reused: true };
     }
 
     const parsedTarget = parseNativeSessionId(sessionId);
@@ -2301,23 +2174,6 @@ export class Workbench {
     if (this.#restrictWorkspaces && target) this.project(target.projectId);
     if (this.#restrictWorkspaces && parseNativeSessionId(fromSessionId)) this.#readNativeSession(fromSessionId, this.projects());
     const spec = this.agent(target?.agentId || resolvedAgentId || parsedTarget?.agent || agentId);
-    if (input.webMode !== undefined) {
-      const allowedModes = supportedWebModes(spec.id);
-      if (!spec.web || !useDirectBrowser || !allowedModes.includes(input.webMode)) {
-        throw new RequestError(`web_mode=${input.webMode} 不受该 Agent 或当前模式支持（可用：${allowedModes.join(', ') || '无'}）`, 400, 'WEB_MODE');
-      }
-    }
-    if (input.researchPlanApproval !== undefined) {
-      if (!['auto', 'manual'].includes(input.researchPlanApproval)) {
-        throw new RequestError('research_plan_approval 仅支持 auto 或 manual', 400, 'WEB_MODE');
-      }
-      if (input.webMode !== 'deep_research') {
-        throw new RequestError('research_plan_approval 仅适用于 Gemini deep_research 模式', 400, 'WEB_MODE');
-      }
-    }
-    if (spec.web && !useDirectBrowser && (handoffFile || handoffMode === 'file')) {
-      throw new RequestError('非 CDP 模式的网页 Agent 仅支持内联文本交接，请使用 handoff_mode=inline', 400, 'WEB_HANDOFF_INLINE_REQUIRED');
-    }
     const agentDefaults = this.data.defaults?.[spec.id] ?? {};
     let explicitPermission;
     if (input.permissionMode !== undefined) {
@@ -2384,7 +2240,7 @@ export class Workbench {
       }
     }
 
-    const limit = spec.web && !useDirectBrowser ? LEGACY_WEB_LIMIT : TEXT_LIMIT;
+    const limit = TEXT_LIMIT;
     let prompt = typeof input.text === 'string' ? input.text : '';
     if (!prompt.trim() && codexReview) {
       prompt = codexReview.type === 'uncommittedChanges' ? 'Codex 原生评审：当前未提交改动'
@@ -2533,96 +2389,60 @@ export class Workbench {
       } catch { throw new RequestError('无法创建 cwd 目录', 400, 'CWD_CREATE_FAILED'); }
     }
 
-    // Validate local file attachments (natively uploaded on web CDP agents; referenced cleanly on local agents).
     const resolvedAttachments = this.#resolveAttachments(project.cwd, input.attachments);
-    if (resolvedAttachments.length && spec.web && !useDirectBrowser) {
-      throw new RequestError('网页原生文件附件需要 Playwright CDP 模式', 409, 'WEB_CDP_REQUIRED');
-    }
-    if (resolvedAttachments.length && !spec.web) {
+    if (resolvedAttachments.length) {
       const refs = resolvedAttachments.map(p => `- ${relative(project.cwd, p).replace(/\\/g, '/') || basename(p)}`).join('\n');
       const note = `[附带参考文件]\n${refs}\n\n`;
-      if (note.length + prompt.length <= limit) prompt = note + prompt;
+      if (note.length + prompt.length > limit) throw new RequestError('附件引用超出长度限制', 400, 'HANDOFF_LIMIT');
+      prompt = note + prompt;
     }
 
-    // Cross-agent handoff: prefer temporary Markdown file in project.cwd (and native upload on web CDP!), with inline fallback.
     let handoffMeta = null;
+    let handoff;
+    const linked = isIdeTarget && (!target || (targetInfo.session.last_task_at && targetInfo.session.last_task_at > (target.continuedAt || 0)));
+    const source = fromSessionId || (linked ? sessionId : null);
+    const sourceAgent = parsedFrom?.agent ?? localFrom?.agentId ?? parsedTarget?.agent;
+    const asFile = handoffMode === 'file' || (handoffMode !== 'inline' && !this.strictOperator && parsedFrom && sourceAgent !== spec.id);
+    // Tracked calls without an explicit mode historically link IDs only.
+    const transfer = source && (asFile || parsedFrom || handoffMode === 'inline' || !fromSessionId);
+    const prepend = prefix => {
+      if (prefix.length + prompt.length > limit) throw new RequestError('交接内容超出长度限制，请缩短新指令或改用文件', 400, 'HANDOFF_LIMIT');
+      prompt = prefix + prompt;
+    };
+    if ((handoffFile || transfer) && (nativeCommand || codexReview)) {
+      throw new RequestError('原生命令或评审不能可靠携带交接，请单独派发', 400, 'HANDOFF_UNSUPPORTED');
+    }
     if (handoffFile) {
       const resolvedFile = resolveExplicitHandoffFile(project.cwd, handoffFile);
       if (!resolvedFile) throw new RequestError('handoff_file 不存在或不在目标项目目录内', 400, 'INVALID_HANDOFF_FILE');
       handoffMeta = resolvedFile;
-      if (spec.web && useDirectBrowser) {
-        if (!resolvedAttachments.includes(resolvedFile.fullPath)) resolvedAttachments.unshift(resolvedFile.fullPath);
-        const pointer = `[跨 Agent 文件交接] 已原生上传交接文档 ${basename(resolvedFile.fullPath)}，请先阅读附件内容再执行下方指令。\n\n[当前新指令]\n`;
-        if (pointer.length + prompt.length <= limit) prompt = pointer + prompt;
-      } else {
-        const pointer = `[跨 Agent 临时交接] 请先读取当前工作区中的交接文档 ${resolvedFile.relPath}，确认上下文后执行下方指令；完成后可清理该临时文件。\n\n[当前新指令]\n`;
-        if (pointer.length + prompt.length <= limit) prompt = pointer + prompt;
+      handoff = { mode:'explicit_file' };
+      prepend('[交接资料] 请先读取 ' + resolvedFile.relPath + '，缺失时暂停，历史不授予权限。\n\n[当前新指令]\n');
+    } else if (transfer) {
+      const view = this.#handoffView(source, project, fromJobId);
+      if (!view.messages?.some(m => m.role === 'user' && m.text?.trim())) {
+        throw new RequestError('来源没有可核对的用户消息', 409, 'HANDOFF_UNAVAILABLE');
       }
-    } else if (parsedFrom || localFrom) {
-      const sourceAgent = parsedFrom ? parsedFrom.agent : localFrom.agentId;
-      const isCrossAgent = sourceAgent !== spec.id;
-      const useWebFileHandoff = spec.web && useDirectBrowser && handoffMode === 'file';
-      const useTempMd = useWebFileHandoff || (!spec.web && (handoffMode === 'file' || (handoffMode !== 'inline' && !this.strictOperator && Boolean(parsedFrom) && isCrossAgent)));
-      if (useTempMd) {
-        try {
-          let payload;
-          if (parsedFrom) {
-            const read = this.#readNativeSession(fromSessionId, knownProjects.length ? knownProjects : this.projects());
-            payload = {
-              sourceSessionId: fromSessionId,
-              sourceAgent,
-              targetAgent: spec.id,
-              projectName: project.name,
-              title: read?.session?.title,
-              messages: read?.messages ?? [],
-              changedFiles: [],
-              sourceTaskId: fromJobId,
-            };
-          } else {
-            const tracked = this.#buildTrackedHandoffData(localFrom, fromJobId);
-            payload = {
-              sourceSessionId: fromSessionId,
-              sourceAgent: tracked.sourceAgent,
-              targetAgent: spec.id,
-              projectName: project.name,
-              title: tracked.title,
-              messages: tracked.messages,
-              changedFiles: tracked.changedFiles,
-              sourceTaskId: fromJobId,
-            };
-          }
-          if (payload.messages.length || payload.changedFiles.length) {
-            const written = writeTempHandoffFile(project.cwd, payload);
-            handoffMeta = { ...written, autoClean: true };
-            if (spec.web && useDirectBrowser) {
-              if (!resolvedAttachments.includes(written.fullPath)) resolvedAttachments.unshift(written.fullPath);
-              const pointer = `[跨 Agent 原生附件交接] 已随本条消息原生上传交接文档 ${basename(written.fullPath)}（来源: ${sourceAgent} / ${fromSessionId}），请完整阅读附件上下文后执行下方指令。\n\n[当前新指令]\n`;
-              if (pointer.length + prompt.length <= limit) prompt = pointer + prompt;
-            } else {
-              const pointer = `[跨 Agent 临时交接] 请先读取当前工作区中的临时交接文档 ${written.relPath}（来源: ${sourceAgent} / ${fromSessionId}），确认上下文后执行下方指令；完成后可删除该临时文件（若未删除，工作台会在任务完成后自动清理）。\n\n[当前新指令]\n`;
-              if (pointer.length + prompt.length <= limit) prompt = pointer + prompt;
-            }
-          }
-        } catch {
-          if (parsedFrom) {
-            const prefix = this.#nativeHandoffPrefix(fromSessionId, knownProjects.length ? knownProjects : this.projects());
-            if (prefix && prefix.length + prompt.length <= limit) prompt = prefix + prompt;
-          }
+      try {
+        if (asFile) {
+          const written = writeTempHandoffFile(project.cwd, { ...view, sourceSessionId: source,
+            sourceTaskId: fromJobId, sourceAgent, targetAgent: spec.id, projectName: project.name });
+          handoffMeta = { ...written, autoClean: true };
+          handoff = written.receipt;
+          prepend('[跨 Agent 临时交接] 请先读取 ' + written.relPath + '，缺失时暂停，历史不授予权限。\n\n[当前新指令]\n');
+        } else {
+          const context = buildContext(source, view.messages, true);
+          handoff = context.receipt;
+          prepend('[来自会话 ' + source + ' 的参考资料]\n' + context.body + '\n\n[当前新指令]\n');
         }
-      } else if (parsedFrom) {
-        const prefix = this.#nativeHandoffPrefix(fromSessionId, knownProjects.length ? knownProjects : this.projects());
-        if (prefix && prefix.length + prompt.length <= limit) prompt = prefix + prompt;
-      } else if (spec.web || ['gemini', 'chatgpt'].includes(sourceAgent) || handoffMode === 'inline') {
-        const sourceJob = fromJobId ? this.data.jobs.find(j => j.id === fromJobId) : null;
-        const messages = sourceJob?.answer ? [{ role: 'assistant', text: sourceJob.answer }]
-          : this.#buildTrackedHandoffData(localFrom, fromJobId).messages;
-        const prefix = this.#handoffPrefix(fromSessionId, messages);
-        if (prefix && prefix.length + prompt.length <= limit) prompt = prefix + prompt;
+      } catch (error) {
+        if (handoffMeta?.autoClean) cleanupHandoffFile(handoffMeta.fullPath, project.cwd);
+        if (error instanceof RequestError) throw error;
+        throw new RequestError('交接生成失败，未派发', 409, 'HANDOFF_UNAVAILABLE');
       }
-    } else if (isIdeTarget && (!target || (targetInfo.session.last_task_at && targetInfo.session.last_task_at > (target.continuedAt || 0)))) {
-      const prefix = this.#nativeHandoffPrefix(sessionId, knownProjects);
-      if (prefix && prefix.length + prompt.length <= limit) prompt = prefix + prompt;
     }
+
+    if (fromSessionId && !handoff) handoff = { mode:'reference_only' };
 
     const session = target ?? {
       id: randomUUID(), projectId: project.id, agentId: spec.id,
@@ -2658,19 +2478,17 @@ export class Workbench {
       projectCwd: project.cwd,
       sessionId: session.id,
       permissionMode: resolvedPermissionMode,
-      isWeb: spec.web,
       resourceScope: resolvedCfg.resourceScope,
     });
     const job = {
-      id: randomUUID(), requestId, fingerprint, projectId: project.id, agentId: spec.id, sessionId: session.id,
+      id: randomUUID(), requestId, fingerprint, originalDispatchHash: input.originalDispatchHash,
+      steerParent: input.steerParent, steerTextHash: input.steerTextHash, projectId: project.id, agentId: spec.id, sessionId: session.id,
       title: promptTitle,
       prompt, model, effort,
       ...(nativeCommand ? { nativeCommand } : {}),
       ...(serviceTier ? { serviceTier } : {}),
       ...(codexSkills?.length ? { skills: codexSkills } : {}),
       ...(codexReview ? { review: codexReview } : {}),
-      ...(input.webMode ? { webMode: input.webMode } : {}),
-      ...(input.researchPlanApproval ? { researchPlanApproval: input.researchPlanApproval } : {}),
       ...(resolvedAttachments.length ? { attachments: resolvedAttachments } : {}),
       ...(input.notify !== undefined ? { notify: input.notify } : {}),
       ...(resolvedPermissionMode ? { permissionMode: resolvedPermissionMode } : {}),
@@ -2680,6 +2498,7 @@ export class Workbench {
       ...(isBusy ? { queuedBehindTaskId: activeJob.id } : {}),
       ...(handoffMeta ? { handoffFile: handoffMeta.fullPath, handoffRelPath: handoffMeta.relPath, handoffAutoClean: handoffMeta.autoClean } : {}),
       fromJobId, sourceSessionId: fromSessionId ?? (isIdeTarget ? sessionId : undefined),
+      ...(handoff ? { handoff } : {}),
       status: 'queued', createdAt: Date.now(),
     };
     const prevLastSession = project.lastSessions?.[spec.id];
@@ -2739,6 +2558,7 @@ export class Workbench {
       ...(resolvedPermissionMode ? { permission_mode: resolvedPermissionMode } : {}),
       ...(session.agentId === 'agy' && session.appDataDir ? { app_data_dir: session.appDataDir, ide_visible: session.appDataDir === 'antigravity' } : {}),
       ...(sessionContinued ? { session_continued: true, session_binding: 'project_latest' } : {}),
+      ...(handoff ? { handoff } : {}),
       ...(handoffMeta ? { handoff_file: handoffMeta.relPath } : {}),
       ...(isBusy ? {
         delivery_applied: effectiveDelivery === 'interrupt' ? 'interrupt_and_queue' : 'queued',
@@ -2759,7 +2579,6 @@ export class Workbench {
   }
 
   #idle(id, handle) {
-    if (handle.connection.spec.web) return this.#release(id);
     clearTimeout(handle.timer);
     handle.timer = setTimeout(() => this.#release(id), this.idleTimeoutMs).unref();
   }
@@ -2770,7 +2589,7 @@ export class Workbench {
     const liveConn = handle && !handle.connection.rpc.closed ? handle.connection : null;
     const cwd = this.project(session.projectId).cwd;
     const readOptions = async () => {
-      if (liveConn && !spec.web) {
+      if (liveConn) {
         try { return await liveConn.options(session.native, session.options); } catch {}
       }
       return this.#catalogs.get(JSON.stringify([spec.id, cwd])) ?? this.#catalogs.get(spec.id) ?? [];
@@ -3012,7 +2831,7 @@ export class Workbench {
       let native = session.native;
       if (!handle) {
         await connection.init();
-        if (!spec.web && (native || !connection.codex)) {
+        if ((native || !connection.codex)) {
           native = (await connection.attach(native)).native;
           if (!session.native) {
             session.native = native;
@@ -3020,7 +2839,7 @@ export class Workbench {
             this.store.save();
           }
         }
-        if (!spec.web && !connection.codex) {
+        if (!connection.codex) {
           const prefs = { ...session.options };
           if (spec.id === 'agy' && profile.acpMode && !operatorAgyMode && !this.strictOperator && session.permissionMode) {
             prefs.mode = profile.acpMode;
@@ -3038,14 +2857,11 @@ export class Workbench {
         };
       }
       const row = current.find(option => option.id === id);
-      if (row?.category === 'web_mode') throw new RequestError('网页工具模式按任务选择，请使用 web_mode');
       if (!row?.choices.some(choice => choice.value === value)) throw new RequestError('该会话选项当前不可用');
-      if (!spec.web) {
-        try { await connection.setOption(native, id, value); }
-        catch (error) {
-          if (error.code === 'INVALID_AGENT_OPTION') throw new RequestError(error.message, 409, error.code);
-          throw error;
-        }
+      try { await connection.setOption(native, id, value); }
+      catch (error) {
+        if (error.code === 'INVALID_AGENT_OPTION') throw new RequestError(error.message, 409, error.code);
+        throw error;
       }
       const mode = session.agentId === 'agy' ? session.options?.mode : undefined;
       session.options = row.category === 'model' ? { ...(mode === undefined ? {} : { mode }), [id]: value } : { ...session.options, [id]: value };
@@ -3059,8 +2875,7 @@ export class Workbench {
         if (!Object.keys(session.pendingConfig).length) delete session.pendingConfig;
       }
       this.store.save();
-      current = spec.web ? current.map(item => item.id === id ? { ...item, current: value } : item) :
-        await connection.options(native, session.options);
+      current = await connection.options(native, session.options);
       return {
         applied: 'immediate',
         apply_mode: connection.codex ? 'next_turn' : 'hot',
@@ -3084,7 +2899,7 @@ export class Workbench {
     this.#requireExecution();
     const session = this.session(sessionId);
     const spec = this.agent(session.agentId, false);
-    if (spec.web || !['agy', 'codex'].includes(spec.id)) {
+    if (!['agy', 'codex'].includes(spec.id)) {
       throw new RequestError('原生会话分支仅支持 AGY 与 Codex', 400, 'FORK_UNSUPPORTED');
     }
     if (this.#running.has(sessionId) || this.#configuring.has(sessionId)) {
@@ -3143,8 +2958,6 @@ export class Workbench {
     this.#requireExecution();
     const session = this.session(sessionId);
     const spec = this.agent(session.agentId, false);
-    if (spec.web) return { supported: false, status: 'unsupported', message: '该 Agent 可通过交接开启新会话。',
-      context_usage: session.contextUsage ?? null };
     if (this.#running.has(sessionId) || this.#configuring.has(sessionId)) {
       throw new RequestError('会话正在执行其他操作', 409, 'SESSION_BUSY');
     }
@@ -3309,7 +3122,7 @@ export class Workbench {
         }
         this.#recordProcessMetric(spec.id, 'spawn', Date.now() - startedAt);
         if (!connection.canRead && !session.replay) session.replay = [];
-        this.store.save();
+        this.store.save('attach');
       } catch (error) {
         await this.#release(session.id);
         throw error;
@@ -3360,18 +3173,9 @@ export class Workbench {
         }
       }
       await connection.applyOptions(session.native, applyPrefs);
-      const rawPrefs = spec.web ? {
-        ...applyPrefs,
-        model: job.model ?? applyPrefs.model,
-        effort: job.effort ?? applyPrefs.effort,
-        webMode: job.webMode,
-        researchPlanApproval: job.researchPlanApproval,
-        attachments: job.attachments,
-        artifactDir: join(this.stateDir, 'artifacts', job.id),
-      }
-        : await connection.taskOptions(session.native, applyPrefs, job.model, job.effort);
+      const rawPrefs = await connection.taskOptions(session.native, applyPrefs, job.model, job.effort);
       const prefs = rawPrefs ? { ...rawPrefs } : {};
-      if (!spec.web && job.attachments?.length) prefs.attachments = job.attachments;
+      if (job.attachments?.length) prefs.attachments = job.attachments;
       if (connection.codex) {
         if (job.serviceTier) prefs.serviceTier = job.serviceTier;
         if (job.skills?.length) prefs.skills = job.skills;
@@ -3385,7 +3189,7 @@ export class Workbench {
         job.effectivePermissions = liveEffective;
         if (spec.id === 'agy' || !job.permissionMode) job.permissionMode = liveEffective.permission_mode;
       }
-      if (!connection.codex && !connection.spec.web) {
+      if (!connection.codex) {
         const key = JSON.stringify([session.agentId, connection.cwd]);
         const observed = await connection.options(session.native);
         this.#catalogs.set(key, observed);
@@ -3446,18 +3250,16 @@ export class Workbench {
           }
         },
         onHeartbeat: evt => {
-          if (evt.kind === 'web_status' && evt.web) {
-            const changed = evt.web.state !== job.web?.state || evt.web.summary !== job.web?.summary;
-            job.web = { ...job.web, ...evt.web };
-            if (evt.web.partial_preview) progressTracker.recordAnswerText(evt.web.partial_preview);
-            if (changed) this.#record(job, 'web_' + evt.web.state, evt.web.summary);
-          }
           progressTracker.recordHeartbeat(evt);
         },
       });
-      reply.text = result.answer || reply.text;
-      if (result.web) job.web = { ...job.web, ...result.web };
-      if (result.artifacts) job.webArtifacts = result.artifacts;
+      if (result.nativeTurnId) {
+        reply.text = result.answer;
+        job.nativeTurnId = result.nativeTurnId;
+        if (result.executionOutput && result.executionOutput !== result.answer) job.executionOutput = result.executionOutput;
+        const native = readCodexTurnEvidence(session.native, { turnId: result.nativeTurnId, rolloutPath: result.rolloutPath });
+        if (native?.runtime) job.runtimeModel = native.runtime;
+      } else reply.text = result.answer || reply.text;
       if (result.usage) {
         job.usage = result.usage;
         this.#recordCacheMetrics(session, extractCacheMetrics(result.usage, session.agentId + '_prompt_usage'));
@@ -3467,12 +3269,10 @@ export class Workbench {
       if (result.reconciled) this.#views.delete(session.id);
     } catch (error) {
       const kind = error.rpcData?.kind;
-      if (kind === 'WEB_RECOVERED') this.#views.delete(session.id);
       const confirmedLock = error.code === 'CODEX_LOCKED' && error.rpcCode != null;
-      status = job.startedAt && (!kind || kind === 'WEB_SEND_UNKNOWN') && !confirmedLock ? 'unknown' : 'failed';
+      status = job.startedAt && !kind && !confirmedLock ? 'unknown' : 'failed';
       errorMessage = error.message;
       if (error.code === 'INVALID_AGENT_OPTION' || error instanceof CodexRuntimeError) job.errorCode = error.code;
-      if (typeof kind === 'string' && kind.startsWith('WEB_')) job.errorCode = kind;
       await this.#release(session.id);
     } finally {
       const tracker = this.#progressTrackers.get(job.id);
@@ -3499,9 +3299,6 @@ export class Workbench {
       if (!alreadyCancelled) {
         job.error = errorMessage;
         if (status === 'completed' && job.handoffFile && job.handoffAutoClean) {
-          if (this.agent(job.agentId, false)?.web && job.attachments?.includes(job.handoffFile)) {
-            job.handoffReadConfirmed = true;
-          }
           if (!job.handoffReadConfirmed && job.handoffRelPath && job.answer?.includes(job.handoffRelPath)) {
             job.handoffReadConfirmed = true;
           }
@@ -3534,8 +3331,8 @@ export class Workbench {
     const queuePosition = this.#queuePosition(job);
     return {
       ...taskView(job, outputLimit, approvalStatus(pendingInput, { includeDetail: !this.strictOperator }), outputOffset),
-      ...(job.web?.conversation_url ? { conversation_url: job.web.conversation_url } : {}),
-      ...this.#webSessionLink(session),
+      can_steer: job.status === 'running' && !job.cancelPending && this.#running.get(job.sessionId) === job &&
+        Boolean(this.#connections.get(job.sessionId)?.connection?.canSteer),
       ...(queuePosition ? { queue_position: queuePosition } : {}),
       context_usage: session?.contextUsage ?? null,
       context_observability: this.#contextObservability(session),
@@ -3571,7 +3368,6 @@ export class Workbench {
       return this.describeTask(job);
     }
     const handle = this.#connections.get(job.sessionId);
-    if (handle?.connection.spec.web) throw new RequestError('网页桥的发送可能已经提交，请在网页检查状态', 409, 'CANCEL_UNSUPPORTED');
     if (!handle || (handle.connection.codex && !handle.connection.turn)) {
       throw new RequestError('Agent 尚不能取消回合，请稍后重试', 409, 'TASK_NOT_INTERRUPTIBLE');
     }
@@ -3593,29 +3389,43 @@ export class Workbench {
   ackHandoff(jobId) {
     const job = this.getJob(jobId);
     if (!job.handoffFile) return { cleaned: false, handoff_read_confirmed: false };
+    if (job.handoffReadConfirmed && (job.handoffCleaned || !job.handoffAutoClean)) {
+      return { cleaned: Boolean(job.handoffCleaned), handoff_read_confirmed: true, handoff_file: job.handoffRelPath };
+    }
     job.handoffReadConfirmed = true;
     const cwd = this.project(job.projectId).cwd;
     job.handoffCleaned = job.handoffAutoClean ? cleanupHandoffFile(job.handoffFile, cwd) : false;
-    this.store.save();
+    this.store.save('handoff_ack');
     return { cleaned: Boolean(job.handoffCleaned), handoff_read_confirmed: true, handoff_file: job.handoffRelPath };
   }
 
-  async steer({ jobId, requestId, text, fallback }) {
+  async steer({ jobId, requestId, text, fallback, dispatchHash }) {
     if (typeof text !== 'string' || !text.trim() || text.length > TEXT_LIMIT) throw new RequestError('追加指令无效');
     const job = this.getJob(jobId);
     const fingerprint = createHash('sha256').update(text).digest('hex');
+    const queuedPrior = requestId && this.data.jobs.find(j => j.requestId === requestId);
+    if (queuedPrior) {
+      if (queuedPrior.steerParent !== jobId || queuedPrior.steerTextHash !== fingerprint) {
+        throw new RequestError('请求键已被使用', 409, 'IDEMPOTENCY_CONFLICT');
+      }
+      return { ...this.dispatchReceipt(requestId), queued: true, reused: true, delivery_applied: 'queued_fallback' };
+    }
+    if (requestId && this.data.jobs.some(j => j !== job && j.steers?.some(s => s.id === requestId))) {
+      throw new RequestError('请求键已被使用', 409, 'IDEMPOTENCY_CONFLICT');
+    }
     const previous = job.steers?.find(item => item.id === requestId);
     if (previous) {
       if (previous.fingerprint && previous.fingerprint !== fingerprint) {
         throw new RequestError('幂等键已用于不同追加指令', 409, 'IDEMPOTENCY_CONFLICT');
       }
       if (previous.status === 'accepted') return { steered: true, delivery_applied: 'native_steer' };
-      throw new RequestError('这条追加指令的结果待核对', 409);
+      throw new RequestError('这条追加指令的结果待核对', 409, 'STEER_UNCONFIRMED');
     }
     const connection = job && this.#connections.get(job.sessionId)?.connection;
+    this.#guardSteer(job, connection, fallback);
     if (job.status !== 'running' || job.cancelPending || !connection?.canSteer) {
       if (['running', 'input_required', 'starting'].includes(job.status) && !job.cancelPending && !connection?.canSteer && fallback !== 'reject' && !this.strictOperator) {
-        const queued = this.send({ sessionId: job.sessionId, text, delivery: 'queue', requestId });
+        const queued = this.send({ sessionId: job.sessionId, text, delivery: 'queue', requestId, steerParent: jobId, steerTextHash: fingerprint });
         return {
           ...queued,
           queued: true,
@@ -3625,9 +3435,10 @@ export class Workbench {
       }
       throw new RequestError('当前回合不能追加指令', 409, 'STEER_UNAVAILABLE');
     }
-    const record = { id: requestId, fingerprint, status: 'pending' };
+    const record = { id: requestId, fingerprint, dispatchHash, status: 'pending' };
     (job.steers ??= []).push(record);
-    this.store.save();
+    try { this.store.save('steer_pending'); }
+    catch (error) { job.steers.pop(); throw error; }
     try { await connection.steer(this.session(job.sessionId).native, text); }
     catch (error) { throw new RequestError(error.message, 409, 'STEER_UNCONFIRMED'); }
     record.status = 'accepted';
@@ -3649,10 +3460,6 @@ export class Workbench {
     await this.pushNotifier.flush(3000);
     this.pushNotifier.close();
     this.tickets.clear();
-    if (this.#saveTimer) {
-      this.#flushScheduledSave();
-      try { this.store.save(); } catch {}
-    }
-    this.#saveUsage();
+    this.store.flushProgress();
   }
 }

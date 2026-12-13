@@ -76,7 +76,7 @@ test('local bearer auth and routing replace the former web surface', async t => 
   assert.equal(rejected.headers.get('www-authenticate'), 'Bearer');
   assert.equal((await rejected.json()).error.code, 'UNAUTHORIZED');
   assert.equal((await fetchAPI('/api/health', { headers: { Origin: address() } })).status, 403);
-  for (const path of ['/', '/app.js', '/style.css', '/sw.js', '/manifest.webmanifest', '/icon.png', '/api/state', '/api/login',
+  for (const path of ['/', '/app.js', '/style.css', '/sw.js', '/manifest.webmanifest', '/icon.png', '/api/state', '/api/login', '/api/web/conversations', '/api/web/council',
     '/approvals', '/api/operator/approvals']) {
     const response = await fetchAPI(path);
     assert.equal(response.status, 404, path);
@@ -272,23 +272,23 @@ test('HTTP handoff, cwd, persistent idempotency, JSON/SSE replay and bounded res
   assert.deepEqual(JSON.parse((await until(configured.task_id, 'completed')).result.text), { model, effort: '' });
 });
 
-test('archived browser reads and automatic Council are disabled by default', async t => {
-  setEnv(t, 'WORKBENCH_ARCHIVED_FEATURES', undefined);
-  const { json } = await service(t);
-  assert.equal((await json('/health')).runtime_metrics.archived_features_enabled, false);
-  assert.equal((await json('/web/conversations', { expected: 403 })).error.code, 'ARCHIVED_FEATURE');
-  assert.equal((await json('/web/council', { payload: {}, expected: 403 })).error.code, 'ARCHIVED_FEATURE');
-  assert.equal((await json('/sessions/import', { payload: {
-    agent: 'gemini', conversation_url: 'https://gemini.google.com/app/example',
-  }, expected: 403 })).error.code, 'ARCHIVED_FEATURE');
-});
-
-test('browser conversation imports reject unrelated URLs before opening Chrome', async t => {
-  setEnv(t, 'WORKBENCH_ARCHIVED_FEATURES', '1');
-  const { json } = await service(t);
-  for (const conversation_url of ['https://gemini.google.com/share/abc', 'https://chatgpt.com/c/abc']) {
-    const result = await json('/sessions/import', { payload: { agent: 'gemini', conversation_url }, expected: 400 });
-    assert.equal(result.error.code, 'INVALID_CONVERSATION_URL');
+test('fieldless confirmations preserve the chosen action through Codex RPC', async t => {
+  const { json, until } = await service(t, [fixture('control', 'codex', 'fixture-codex.mjs')]);
+  for (const action of ['decline', 'accept']) {
+    const key = 'confirm-' + action;
+    const { task_id } = await json('/tasks', { payload: {
+      agent: 'control', text: 'request confirmation', client_request_id: key,
+    }, expected: 202 });
+    assert.equal((await json('/dispatch-receipt?client_request_id=' + key)).task_id, task_id);
+    const path = '/tasks/' + task_id;
+    const { input } = await until(task_id, 'input_required');
+    const payload = { input_id: input.input_id, answers: { elicitation: [action] } };
+    await json(path + '/answer', { payload: { ...payload, action: 'cancel' }, expected: 400 });
+    if (action === 'accept') await json(path + '/answer', { payload: { ...payload, action, decision: 'deny' }, expected: 400 });
+    await json(path + '/answer', { payload });
+    await until(task_id, 'completed');
+    const result = await json(path + '?output_limit=500');
+    assert.deepEqual(JSON.parse(result.result.text.slice('answers: '.length)), action === 'accept' ? { action, content: {} } : { action });
   }
 });
 

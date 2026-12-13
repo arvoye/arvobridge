@@ -80,7 +80,7 @@ export function createWorkbenchTicketProxy({
     try {
       upstream = await fetchFn(upstreamTarget, init);
     } catch {
-      return Response.json({ error: { code: 'WORKBENCH_UNAVAILABLE', message: '无法连接本机 Workbench 交互服务' } }, { status: 503 });
+      return Response.json({ error: { code: 'WORKBENCH_UNAVAILABLE', message: '无法连接本机 ArvoBridge 服务' } }, { status: 503 });
     }
 
     const outHeaders = new Headers();

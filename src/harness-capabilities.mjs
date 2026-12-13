@@ -293,7 +293,7 @@ export function resolvePermissionProfile(spec, requestedMode, { manualApproval =
     launchKey: `${id}:${resolved}`,
     extraArgs: [],
     extraEnv: {},
-    autoApprove: resolved === 'full' && !spec.web,
+    autoApprove: resolved === 'full',
     effective: {
       permission_mode: resolved,
       sandbox: null,

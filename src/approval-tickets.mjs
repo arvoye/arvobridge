@@ -76,7 +76,32 @@ function deliveryMarkdown(text) {
     .replace(/\[([^\]\n]+)\]\(((?:https:\/\/)[^\s()<>]+)\)/gi,
       '<a href="$2" rel="noreferrer noopener">$1</a>')
     .replace(/\[([^\]\n]+)\]\([^\n()]*\)/g, '$1');
-  return redactSecrets(text).trim().split(/\n\s*\n|(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*(?=\n|$))/m)
+  const tableCells = line => {
+    const cells = [];
+    let cell = '', codeRun = 0, pipes = 0;
+    const value = line.trim();
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (ch === '\\' && value[i + 1] === '|') { cell += '|'; i++; continue; }
+      if (ch === '\x60') {
+        let end = i + 1;
+        while (value[end] === '\x60') end++;
+        const run = end - i;
+        if (!codeRun) codeRun = run;
+        else if (codeRun === run) codeRun = 0;
+        cell += value.slice(i, end); i = end - 1; continue;
+      }
+      if (ch === '|' && !codeRun) { cells.push(cell.trim()); cell = ''; pipes++; }
+      else cell += ch;
+    }
+    cells.push(cell.trim());
+    if (value.startsWith('|')) cells.shift();
+    if (value.endsWith('|') && cells.at(-1) === '') cells.pop();
+    return pipes && cells.length >= 2 ? cells : null;
+  };
+  const tableAlign = cells => cells?.every(cell => /^:?-{3,}:?$/.test(cell))
+    ? cells.map(cell => cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : 'left') : null;
+  return redactSecrets(text).replace(/\r\n?/g, '\n').trim().split(/\n\s*\n|(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*(?=\n|$))/m)
     .filter(block => block?.trim()).map(block => {
       const value = block.trim();
       if (value.startsWith('```')) {
@@ -87,7 +112,21 @@ function deliveryMarkdown(text) {
       for (let index = 0; index < lines.length;) {
         const heading = /^#{1,6}\s+(.+)$/.exec(lines[index]);
         const list = /^([-*+]|\d+[.)])\s+/.exec(lines[index]);
-        if (heading) {
+        const header = tableCells(lines[index]);
+        const align = header && index + 1 < lines.length ? tableAlign(tableCells(lines[index + 1])) : null;
+        if (align && align.length === header.length && !heading && !list) {
+          const row = (cells, tag) => '<tr>' + cells.map((cell, i) =>
+            '<' + tag + ' class="align-' + align[i] + '"' + (tag === 'th' ? ' scope="col"' : '') + '>' + inline(cell) + '</' + tag + '>').join('') + '</tr>';
+          index += 2;
+          const body = [];
+          while (index < lines.length) {
+            const cells = tableCells(lines[index]);
+            if (!cells || cells.length !== header.length) break;
+            body.push(row(cells, 'td')); index++;
+          }
+          rendered.push('<div class="table-scroll" tabindex="0"><table><thead>' + row(header, 'th') +
+            '</thead><tbody>' + body.join('') + '</tbody></table></div>');
+        } else if (heading) {
           rendered.push('<h3>' + inline(heading[1]) + '</h3>');
           index++;
         } else if (list) {
@@ -206,7 +245,10 @@ export function renderNotificationDetailHtml(detail) {
     running ? ['缓存命中', cache] : ['改动文件', files.length ? files.length + ' 个' : null],
   ]) : stats([['剩余额度', percent(quota?.remaining_percent)], ['额度窗口', quota?.label, true]]);
   const secondary = rows([
-    ['模型', task?.model], ['推理强度', task?.reasoning_effort], ['服务档位', task?.service_tier], ['权限', permissions],
+    ['实际模型', task?.runtime_model?.model], ['实际推理强度', task?.runtime_model?.reasoning_effort],
+    ['请求模型', task?.runtime_model?.model ? null : task?.model],
+    ['请求推理强度', task?.runtime_model?.reasoning_effort ? null : task?.reasoning_effort],
+    ['服务档位', task?.service_tier], ['权限', permissions],
     ['输入 Token', tokenValue(usage?.input_tokens)], ['输出 Token', tokenValue(usage?.output_tokens)],
     ['总 Token', tokenValue(usage?.total_tokens)], ['缓存读取 Token', tokenValue(usage?.cached_read_tokens)], ['缓存命中', cache],
     ['预计重置', quota?.reset_label],
@@ -256,13 +298,14 @@ ${ticketMeta(record, '提交后可回原对话查看任务状态。')}
 
 export function renderQuestionTicketHtml(record) {
   const view = record.view;
+  const source = view.mobileConfirmation ? '<p>MCP · ' + safe(view.server_name) + ' · 仅本次请求</p>' : '';
   const fields = view.questions.map((q, index) => {
     const name = 'q' + index;
     const choices = (q.options ?? []).map(o => `<label class="choice"><input name="${name}" type="${q.multi_select ? 'checkbox' : 'radio'}" value="${escapeHtml(o.label)}"><span>${safe(o.label)}${o.description ? '<small>' + safe(o.description) + '</small>' : ''}</span></label>`).join('');
     const text = !choices || q.is_other ? `<label class="muted">${choices ? '或填写其他回答' : '文本回答'}<textarea name="${name}_text" maxlength="4000"></textarea></label>` : '';
     return `<fieldset data-id="${escapeHtml(q.id)}" data-name="${name}"><legend>${safe(q.question)}</legend>${choices}${text}</fieldset>`;
   }).join('');
-  return mobilePage(view.task_title || '回答 Agent 提问', `<section class="content"><form><h2>Agent 提问</h2>${fields}
+  return mobilePage(view.task_title || '回答 Agent 提问', `<section class="content"><form><h2>Agent 提问</h2>${source}${fields}
 <div class="actions"><button class="btn primary" type="submit">提交回答</button></div></form>
 ${ticketMeta(record, '也可回到原对话回答。')}</section>`,
   { agent:view.agent, status:'input_required', label:'等待回答', script:ticketScript(true) });

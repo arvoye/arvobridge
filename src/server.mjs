@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderApprovalTicketHtml, renderExpiredTicketHtml, renderNotificationDetailHtml, renderQuestionTicketHtml } from './approval-tickets.mjs';
 import { CodexRuntimeError } from './codex-runtime.mjs';
-import { CouncilManager } from './council.mjs';
 import { Workbench, RequestError } from './workbench.mjs';
 import { stateDirectory } from './paths.mjs';
 import { creationRoots, ProjectAreaError } from './project-area.mjs';
@@ -207,7 +206,6 @@ function streamEvents(response, workbench, job, after, limit, streams) {
 }
 
 export function createWorkbenchServer(options = {}) {
-  const archivedFeatures = options.archivedFeatures ?? (process.env.WORKBENCH_ARCHIVED_FEATURES === '1');
   const stateDir = stateDirectory(options.stateDir);
   const cwd = resolve(options.cwd || process.env.WORKBENCH_CWD || process.cwd());
   const bind = options.bind || process.env.WORKBENCH_BIND || '127.0.0.1';
@@ -228,7 +226,7 @@ export function createWorkbenchServer(options = {}) {
       throw new Error('WORKBENCH_APPROVAL_KEY_SHA256 must be a SHA-256 digest of a separate operator key');
     }
     workbench = new Workbench(stateDir, cwd, custom, { manualApproval: operatorDigest ? true : options.manualApproval,
-      strictOperator: Boolean(operatorDigest), archivedFeatures,
+      strictOperator: Boolean(operatorDigest),
       publicBaseUrl: options.publicBaseUrl,
       pushEnv: options.pushEnv,
       pushFetch: options.pushFetch,
@@ -236,7 +234,6 @@ export function createWorkbenchServer(options = {}) {
       deferStartupNotifications: options.deferStartupNotifications,
       projectRoots: options.projectRoots, approvalTimeoutMs: options.approvalTimeoutMs, newProjectRoots });
   } catch (error) { unlock(); throw error; }
-  const councils = new CouncilManager(workbench, stateDir);
   const streams = new Set();
   const host = bind.includes(':') ? '[' + bind + ']' : bind;
   const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -525,8 +522,6 @@ export function createWorkbenchServer(options = {}) {
         value = await workbench.importSessions(
           string(input, 'project_id') ?? 'local',
           string(input, 'agent'),
-          string(input, 'conversation_url'),
-          { hydrate: input.hydrate !== false },
         );
       } else if (path === '/api/files/list') {
         requireMethod(request, response, 'GET');
@@ -604,59 +599,6 @@ export function createWorkbenchServer(options = {}) {
         requireMethod(request, response, 'GET');
         const tid = /^\/api\/files\/tickets\/([a-f0-9]{8,64})$/.exec(path)[1];
         value = workbench.getFileTicketStatus(tid);
-      } else if (path === '/api/web/conversations') {
-        if (!archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
-        requireMethod(request, response, 'GET');
-        value = await workbench.listWebConversations({
-          provider: query.get('provider') || 'all',
-          limit: integer(query, 'limit', 25, 1, 100),
-        });
-      } else if (path === '/api/web/conversations/read') {
-        if (!archivedFeatures) throw new RequestError('网页 Agent 已归档', 403, 'ARCHIVED_FEATURE');
-        requireMethod(request, response, 'POST');
-        const input = await jsonBody(request);
-        value = await workbench.readWebConversation({
-          provider: string(input, 'provider'),
-          url: string(input, 'url') ?? string(input, 'conversation_url'),
-          conversationId: string(input, 'conversation_id'),
-          projectId: string(input, 'project_id'),
-          saveToWorkspace: Boolean(input.save_to_workspace),
-          downloadArtifacts: Boolean(input.download_artifacts),
-        });
-      } else if (path === '/api/web/council') {
-        if (request.method === 'POST' && !archivedFeatures) throw new RequestError('自动会诊已归档', 403, 'ARCHIVED_FEATURE');
-        requireMethod(request, response, 'GET', 'POST');
-        if (request.method === 'GET') {
-          value = { councils: councils.list(integer(query, 'limit', 20, 1, 50)) };
-        } else {
-          const input = await jsonBody(request);
-          try {
-            value = await councils.create({
-              text: input.text,
-              members: input.members,
-              synthesizeBy: input.synthesize_by,
-              projectId: string(input, 'project_id'),
-              cwd: string(input, 'cwd'),
-              fromSessionId: string(input, 'source_session_id'),
-              fromJobId: string(input, 'source_task_id'),
-              attachments: input.attachments,
-              waitMs: input.wait_ms === undefined ? 0 : Number(input.wait_ms),
-              outputLimit: input.output_limit === undefined ? 12000 : Number(input.output_limit),
-              ...(input.notify !== undefined ? { notify: input.notify } : {}),
-            });
-          } catch (error) {
-            if (error instanceof RequestError) throw error;
-            throw new RequestError(error.message, 400);
-          }
-          response.setHeader('Location', '/api/web/council/' + value.council_id);
-          status = ['completed', 'partial', 'failed'].includes(value.status) ? 200 : 202;
-        }
-      } else if (/^\/api\/web\/council\/([a-z0-9-]+)$/.test(path)) {
-        requireMethod(request, response, 'GET');
-        const cid = /^\/api\/web\/council\/([a-z0-9-]+)$/.exec(path)[1];
-        const found = councils.describe(cid, { outputLimit: integer(query, 'output_limit', 12000, 0, 100000) });
-        if (!found) throw new RequestError('会诊任务不存在', 404);
-        value = found;
       } else if (path === '/api/defaults') {
         requireMethod(request, response, 'GET', 'POST');
         if (request.method === 'GET') value = { defaults: workbench.defaults() };
@@ -673,6 +615,9 @@ export function createWorkbenchServer(options = {}) {
         const limit = integer(query, 'limit', 50, 1, 200);
         if (sse) { streamGlobalEvents(response, workbench, afterId, limit, streams); return; }
         value = workbench.eventsSince(afterId, limit);
+      } else if (path === '/api/dispatch-receipt') {
+        requireMethod(request, response, 'GET');
+        value = workbench.dispatchReceipt(requestId({ client_request_id: query.get('client_request_id') ?? undefined }, request));
       } else if (path === '/api/tasks') {
         requireMethod(request, response, 'GET', 'POST');
         if (request.method === 'POST') {
@@ -688,8 +633,6 @@ export function createWorkbenchServer(options = {}) {
             serviceTier: string(input, 'service_tier'),
             skills: input.skills,
             review: input.review,
-            webMode: string(input, 'web_mode'),
-            researchPlanApproval: string(input, 'research_plan_approval'),
             attachments: input.attachments,
             permissionMode: string(input, 'permission_mode'),
             delivery: string(input, 'delivery'),
@@ -722,10 +665,23 @@ export function createWorkbenchServer(options = {}) {
             outputLimit: integer(query, 'output_limit', 0, 0, 100000) });
         }
       } else {
-        const session = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|compact|fork))?$/.exec(path);
+        const session = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|compact|fork|handoff))?$/.exec(path);
         const task = /^\/api\/tasks\/([a-z0-9-]+)(?:\/(events|steer|approve|answer|cancel|handoff\/ack|read))?$/.exec(path);
         if (session) {
-          if (session[2] === 'compact') {
+          if (session[2] === 'handoff') {
+            requireMethod(request, response, 'GET');
+            const taskId = query.get('task_id');
+            const snapshot = query.get('snapshot');
+            if (!/^[a-z0-9-]{1,128}$/.test(taskId ?? '') || !/^[a-f0-9]{64}$/.test(snapshot ?? '')) {
+              throw new RequestError('交接引用无效', 400, 'INVALID_HANDOFF_RANGE');
+            }
+            const job = workbench.getJob(taskId);
+            if (job.sessionId !== session[1]) throw new RequestError('任务不属于目标会话', 403, 'HANDOFF_SCOPE');
+            value = workbench.readHandoffRange(taskId, {
+              snapshot, index: integer(query, 'index', -1, 0),
+              start: integer(query, 'start', 0, 0), length: integer(query, 'length', 2000, 1, 4000),
+            });
+          } else if (session[2] === 'compact') {
             requireMethod(request, response, 'POST');
             value = await workbench.compact(session[1]);
           } else if (session[2] === 'fork') {

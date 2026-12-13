@@ -253,7 +253,7 @@ function syncModelContext(force = false) {
   const item = currentItem();
   if (!item) return;
   const pin = state.pins.get(item.rel_path) || null;
-  const key = JSON.stringify([state.activeIndex, item.rel_path, pin ? [Math.round(pin.nx * 100), Math.round(pin.ny * 100)] : null]);
+  const key = JSON.stringify([state.activeIndex, item.rel_path, item.sha256, pin ? [Math.round(pin.nx * 100), Math.round(pin.ny * 100)] : null]);
   if (!force && key === state.lastContextKey) return;
   state.lastContextKey = key;
 
@@ -262,7 +262,7 @@ function syncModelContext(force = false) {
   const srcNote = state.source?.session_id
     ? `，来源会话：${state.source.agent || 'agent'} / session_id=${state.source.session_id}${state.source.task_id ? ` / task_id=${state.source.task_id}` : ''}`
     : '';
-  const contextText = `[预览组件当前焦点] 第 ${state.activeIndex + 1}/${state.items.length} 项：${item.name}（路径：${item.rel_path}，项目：${state.projectName || state.projectId}${dims}${pinNote}${srcNote}）。若用户直接说“这一张 / 当前这张 / 这里改一下”，即指向此文件${pin ? '及标注区域' : ''}${state.source?.session_id ? '，修改建议优先续接原开发会话' : ''}。`;
+  const contextText = (item.sha256 ? "版本 " + item.sha256.slice(0,12) + " " : "") + `[预览组件当前焦点] 第 ${state.activeIndex + 1}/${state.items.length} 项：${item.name}（路径：${item.rel_path}，项目：${state.projectName || state.projectId}${dims}${pinNote}${srcNote}）。若用户直接说“这一张 / 当前这张 / 这里改一下”，即指向此文件${pin ? '及标注区域' : ''}${state.source?.session_id ? '，修改建议优先续接原开发会话' : ''}。`;
 
   try {
     const caps = app.getHostCapabilities?.();
@@ -351,6 +351,7 @@ async function ensureAsset(item, quality = 'view') {
   if (!item) return null;
   const key = `${item.rel_path}:${quality}`;
   if (state.cache.has(key)) return state.cache.get(key);
+  const generation = epoch;
   state.loadingKey = key;
   state.errorText = '';
   syncUI();
@@ -360,6 +361,12 @@ async function ensureAsset(item, quality = 'view') {
       path: item.rel_path,
       quality,
     });
+    if (generation !== epoch) return null;
+    if (data?.sha256 && item.sha256 && data.sha256 !== item.sha256) {
+      changed.add(item);
+      stopPeek();
+      return null;
+    }
     if (data && (data.data_url || data.text !== undefined)) {
       state.cache.set(key, data);
       if (data.original_width && !item.width) {
@@ -369,10 +376,10 @@ async function ensureAsset(item, quality = 'view') {
     }
     return data;
   } catch (err) {
-    state.errorText = err?.message || '加载失败';
+    if (generation === epoch) state.errorText = err?.message || '加载失败';
     return null;
   } finally {
-    if (state.loadingKey === key) state.loadingKey = null;
+    if (generation === epoch && state.loadingKey === key) state.loadingKey = null;
     syncUI();
   }
 }
@@ -382,7 +389,9 @@ async function hydrateInitial() {
   if (!item) return;
   if (item.kind === 'image') {
     const initialQuality = item.bytes && item.bytes <= 450 * 1024 ? 'original' : 'view';
+    const generation = epoch;
     await ensureAsset(item, initialQuality);
+    if (generation !== epoch) return;
     for (const it of state.items) {
       if (it.kind === 'image' && !bestCachedImage(it.rel_path)) {
         void ensureAsset(it, 'thumb');
@@ -400,6 +409,22 @@ function ingestToolEnvelope(result) {
   state.projectId = data.project_id || 'local';
   state.projectName = data.project_name || state.projectId;
   state.source = data.source && typeof data.source === 'object' ? data.source : null;
+  epoch++;
+  drafts.clear();
+  changed.clear();
+  state.cache.clear();
+  state.inlineThumbs = {};
+  state.currentSrc = '';
+  state.loadingKey = null;
+  state.sendingFeedback = false;
+  state.statusNote = '';
+  reference = null;
+  dom.fbInput.value = '';
+  dom.review.close();
+  dom.batchText.textContent = '';
+  dom.btnPin.classList.remove('active');
+  dom.stageCanvas.classList.remove('is-pin-mode');
+  stopPeek();
   state.items = data.items;
   state.activeIndex = Math.max(0, Math.min(data.items.length - 1, Number(data.initial_index) || 0));
   state.errorText = '';
@@ -408,7 +433,7 @@ function ingestToolEnvelope(result) {
   state.pins.clear();
   state.lastContextKey = '';
   resetZoom(false);
-  const metaThumbs = result?._meta?.inline_thumbs || window.openai?.toolResponseMetadata?.inline_thumbs;
+  const metaThumbs = result?._meta?.inline_thumbs;
   if (metaThumbs && typeof metaThumbs === 'object') {
     state.inlineThumbs = { ...state.inlineThumbs, ...metaThumbs };
   }
@@ -448,44 +473,131 @@ async function toggleFullscreen() {
   }
 }
 
-async function sendFeedback() {
+// One temporary draft per artifact. Only the explicit review action combines them.
+let epoch = 0;
+const drafts = new Map();
+const changed = new Set();
+let reference = null;
+function updateReview() {
   const item = currentItem();
-  const note = dom?.fbInput?.value.trim() || '';
-  if (!item || !note || state.sendingFeedback) return;
-  const pin = state.pins.get(item.rel_path);
-  const locPart = pin ? `，局部位置：${pin.region}` : '';
-  const srcPart = state.source?.session_id
-    ? `，原开发会话：${state.source.agent || 'agent'} (${state.source.session_id})`
-    : '';
-  const text = `关于预览的 ${item.name}（${item.rel_path}${locPart}${srcPart}）：${note}`;
+  const count = drafts.size;
+  dom.batch.hidden = count < 2;
+  dom.batch.textContent = '一起讨论 · ' + count;
+  dom.batch.disabled = state.sendingFeedback || [...drafts.keys()].some(it => changed.has(it));
+  dom.fbSend.disabled = !item || state.sendingFeedback || changed.has(item);
+  const pair = item?.kind === 'image' && state.items.filter(it => it.kind === 'image').length > 1;
+  dom.compare.hidden = !pair;
+  dom.markRef.textContent = reference === item ? '取消参照' : '设为参照';
+  const other = pair && reference && reference !== item;
+  const image = other && bestCachedImage(reference.rel_path);
+  dom.peek.hidden = !other;
+  dom.peek.disabled = !image?.data_url || changed.has(reference) || changed.has(item);
+  dom.peek.textContent = other ? '按住看 · ' + reference.name : '';
+  dom.peek.title = dom.peek.textContent;
+  dom.warning.hidden = !changed.has(item);
+}
+function stopPeek(){
+  dom.ghost.hidden = true;
+  dom.stageCanvas.classList.remove('peeking');
+}
+function startPeek(){
+  if (!reference || dom.peek.disabled || dom.peek.hidden) return;
+  const img = bestCachedImage(reference.rel_path);
+  if (!img?.data_url) return;
+  dom.ghost.src = img.data_url;
+  dom.ghost.alt = reference.name;
+  dom.ghost.style.transform = dom.heroImg.style.transform;
+  dom.ghost.hidden = false;
+  dom.stageCanvas.classList.add('peeking');
+}
+function bindReview(){
+  for (const id of ['compare','markRef','peek','ghost','batch','review','batchText','confirmBatch','warning']) dom[id] = rootEl.querySelector('#'+id);
+  dom.markRef.onclick = () => {
+    reference = reference === currentItem() ? null : currentItem();
+    updateReview();
+    if (reference) setStatusNotice('已设为参照，切到另一张后按住对比。');
+  };
+  dom.peek.oncontextmenu = e => e.preventDefault();
+  dom.peek.onpointerdown = e => {dom.peek.setPointerCapture(e.pointerId);startPeek()};
+  dom.peek.onkeydown = e => {if ([' ','Enter'].includes(e.key)) {e.preventDefault();startPeek()}};
+  for (const ev of ['pointerup','pointercancel','lostpointercapture','keyup','blur']) dom.peek.addEventListener(ev,stopPeek);
+  window.addEventListener('blur',stopPeek);
+  dom.fbInput.addEventListener('input',()=>{
+    const item=currentItem();
+    if (!item) return;
+    if (dom.fbInput.value.trim()) drafts.set(item,dom.fbInput.value);
+    else drafts.delete(item);
+    updateReview();
+  });
+  dom.batch.onclick = () => {
+    dom.batchText.textContent = [...drafts].map(([it,note]) =>
+      [it.rel_path + ' · ' + (it.sha256?.slice(0,12) || '版本未知'),
+       state.pins.get(it.rel_path)?.region,note].filter(Boolean).join('\n')
+    ).join('\n\n');
+    dom.review.showModal();
+  };
+  dom.confirmBatch.onclick = () => {
+    dom.review.close();
+    void sendFeedback(true);
+  };
+}
+function feedbackText(entries){
+  return '预览反馈，修改前请核对项目与版本。\n'+JSON.stringify({
+    project_id:state.projectId, session_id:state.source?.session_id, task_id:state.source?.task_id,
+    items:entries.map(([it,note])=>({
+      path:it.rel_path, sha256:it.sha256, location:state.pins.get(it.rel_path)?.region, note:note.trim()
+    }))
+  });
+}
+async function sendFeedback(all=false) {
+  const item = currentItem();
+  const entries = all ? [...drafts] : drafts.has(item) ? [[item,drafts.get(item)]] : [];
+  if (!entries.length || state.sendingFeedback || entries.some(([it])=>changed.has(it))) return;
+  const text = feedbackText(entries);
+  const start = epoch;
   state.sendingFeedback = true;
-  dom.fbSend.disabled = true;
+  updateReview();
   try {
-    const caps = app.getHostCapabilities?.();
-    if (caps?.message && typeof app.sendMessage === 'function') {
-      await app.sendMessage({ role: 'user', content: [{ type: 'text', text }] });
-      dom.fbInput.value = '';
-      setStatusNotice('已将修改意见发送到对话');
+    let result;
+    if (app.getHostCapabilities?.()?.message && typeof app.sendMessage === 'function') {
+      result = await app.sendMessage({role:'user',content:[{type:'text',text}]});
     } else if (typeof window.openai?.sendFollowUpMessage === 'function') {
-      await window.openai.sendFollowUpMessage({ prompt: text });
-      dom.fbInput.value = '';
-      setStatusNotice('已将修改意见发送到对话');
+      result = await window.openai.sendFollowUpMessage({prompt:text});
     } else {
-      await navigator.clipboard?.writeText?.(text);
-      setStatusNotice('已复制反馈文本，可直接粘贴到对话');
+      if (!navigator.clipboard?.writeText) {
+        dom.batchText.textContent = text;
+        dom.confirmBatch.hidden = true;
+        dom.review.showModal();
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      if (start === epoch) setStatusNotice('仅已复制，请粘贴到对话。');
+      return;
     }
+    if (start !== epoch) return;
+    if (result?.isError) return setStatusNotice('宿主未接受，意见仍保留。',true);
+    for (const [it,note] of entries) {
+      if (drafts.get(it)!==note) continue;
+      drafts.delete(it);
+      if (it===currentItem()) dom.fbInput.value='';
+    }
+    setStatusNotice('已提交宿主 · '+entries.length+' 项。执行进度以任务回执为准。');
   } catch {
-    setStatusNotice('发送失败，请直接在对话框回复', true);
+    if (start === epoch) setStatusNotice('结果未确认，意见仍保留。请先核对对话，勿重复发送。',true);
   } finally {
-    state.sendingFeedback = false;
-    dom.fbSend.disabled = false;
+    if (start===epoch) {state.sendingFeedback=false;updateReview()}
   }
 }
 
 function selectIndex(idx) {
   if (!state.items.length) return;
   const next = ((idx % state.items.length) + state.items.length) % state.items.length;
+  stopPeek();
   state.activeIndex = next;
+  dom.fbInput.value = drafts.get(currentItem()) || '';
+  state.pinMode = false;
+  dom.btnPin.classList.remove('active');
+  dom.stageCanvas.classList.remove('is-pin-mode');
   state.errorText = '';
   resetZoom(false);
   syncUI();
@@ -684,6 +796,7 @@ function mountShell() {
         <button type="button" class="nav-arrow prev hidden" id="btn-prev" aria-label="上一张">‹</button>
         <div class="stage-canvas" id="stage-canvas">
           <img class="stage-img hidden" id="hero-img" alt="" decoding="async" />
+          <img id="ghost" class="stage-img" hidden alt="" />
           <div class="pin-marker hidden" id="pin-marker">1</div>
           <div class="stage-empty hidden" id="stage-empty"></div>
         </div>
@@ -703,11 +816,22 @@ function mountShell() {
 
       <pre class="doc-stage hidden" id="doc-stage"></pre>
       <div class="thumbs hidden" id="thumbs"></div>
+      <div id="compare" hidden>
+        <button class="btn" id="markRef">设为参照</button>
+        <button class="btn" id="peek" hidden>按住看</button>
+      </div>
+      <div id="warning" role="alert" hidden>文件版本已变化，请重新打开预览。暂不提交这项意见。</div>
+      <button class="btn" id="batch" hidden></button>
+      <dialog id="review"><strong>核对讨论内容</strong><pre id="batchText"></pre>
+        <form method="dialog"><button class="btn">返回</button>
+          <button class="btn primary" id="confirmBatch" type="button">发到对话</button>
+        </form>
+      </dialog>
       <div class="context-chip hidden" id="context-chip">
         <span id="context-chip-text"></span>
         <button type="button" class="context-chip-clear" id="context-chip-clear" aria-label="清除标注">×</button>
       </div>
-      <div class="status-strip hidden" id="status-strip"></div>
+      <div class="status-strip hidden" id="status-strip" role="status"></div>
 
       <div class="feedback-bar hidden" id="feedback-bar">
         <input class="feedback-input" id="fb-input" type="text" enterkeyhint="send" autocomplete="off" placeholder="对当前作品提修改意见（自动带文件名）…" />
@@ -749,6 +873,8 @@ function mountShell() {
     fbSend: rootEl.querySelector('#fb-send'),
   };
 
+  bindReview();
+  dom.review.onclose = () => {dom.confirmBatch.hidden = false};
   dom.btnPrev.addEventListener('click', () => selectIndex(state.activeIndex - 1));
   dom.btnNext.addEventListener('click', () => selectIndex(state.activeIndex + 1));
   dom.btnOrig.addEventListener('click', () => {
@@ -850,15 +976,15 @@ function syncThumbs() {
       img.decoding = 'async';
       box.appendChild(img);
     }
-    if (img.dataset.key !== th.data_url.slice(0, 64)) {
+    if (img.getAttribute("src") !== th.data_url) {
       img.src = th.data_url;
-      img.dataset.key = th.data_url.slice(0, 64);
     }
   });
 }
 
 function syncUI() {
   if (!dom) mountShell();
+  updateReview();
   const hasItems = state.items.length > 0;
   dom.waiting.classList.toggle('hidden', hasItems);
   dom.topbar.classList.toggle('hidden', !hasItems);
@@ -943,7 +1069,7 @@ function syncUI() {
 }
 
 window.addEventListener('keydown', e => {
-  if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
+  if (dom?.review.open || document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA') return;
   if (e.key === 'ArrowLeft') selectIndex(state.activeIndex - 1);
   else if (e.key === 'ArrowRight') selectIndex(state.activeIndex + 1);
   else if (e.key === '+' || e.key === '=') stepZoom(1);

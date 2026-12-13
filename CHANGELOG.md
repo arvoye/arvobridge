@@ -2,28 +2,47 @@
 
 `v0.5.0` is the first public release of ArvoBridge. Versions `0.1.0` through `0.4.0` were internal milestones of Personal AI Workbench / Workbench Bridge. The early entries are reconstructed from retained local tags, source changes, README and validation records. Later internal milestones summarize when related capabilities were consolidated; they do not imply that every capability first appeared at that exact version.
 
+## 0.7.0 — Native Agent Collaboration
+
+### Compatibility and continuity
+- Removed browser AI agents, conversation reuse, Council and Deep Research. Older entries below describe past releases. Legacy session IDs remain archived. Refresh the MCP tool list after upgrading.
+- Added snapshot-bound handoff reads, request receipts and single-task status polling. Progress writes share a ten-second JSON checkpoint.
+- Preserve explicit acceptance and refusal for native confirmations. Preview feedback now supports per-artifact drafts, image comparison and combined versioned comments.
+- Serialize competing uploads against ticket limits and pause after an uncertain result.
+
+### Fixes
+- **Mobile task details**: Render Markdown tables with alignment, inline code and emphasis, escaped pipes, and horizontal scrolling on narrow screens.
+- **Mobile upload feedback**: Count each file once as saved, failed, or unconfirmed. A successful receipt must include the saved path, the matching byte count, and a SHA-256 field. Connection loss and ambiguous gateway responses (`502`–`504`, `520`–`524`) prompt users to verify before retrying.
+- **Outside-root path classification**: Files reached through Windows short-path aliases outside the authorized workspace return `PATH_OUTSIDE_ROOT` when both locations are out of scope. Direct symbolic links and junctions crossing the workspace boundary remain blocked.
+- **Regression tests**: Updated stale mobile detail assertions in `test/bridge-lightweight.test.mjs` and added upload-page accounting, proxy-error, regex-escaping, and path-scope regression tests in `test/file-exchange.test.mjs`.
+
+### Documentation & UX copy
+- **README redesign**: Reorganized the bilingual README around native chat dispatch, quota visualization, queued reviews, phone approvals and interactive artifact feedback.
+- **Bilingual docs polish**: Refined `README.md`, `README.zh-CN.md`, `DEPLOYMENT.md`, `DEPLOYMENT.zh-CN.md`, `docs/DEPLOYMENT-ADVANCED*.md`, `docs/ARCHITECTURE.md`, `docs/DEMOS*.md`, `CHANGELOG.md`, and the bug report template for clearer workflows, structured mobile notification steps, and consistent `ArvoBridge` naming.
+- **MCP instructions & tool descriptions**: Tightened `WORKBENCH_BRIDGE_INSTRUCTIONS`, tool descriptions (`workbench_overview`, `workbench_file`, `workbench_preview`, `workbench_notifications`), OAuth consent copy, local approval UI, and mobile form feedback while preserving explicit authorization boundaries.
+
 ## 0.6.0 — Native Shell & Remote Workflow
 
 ### New capabilities
-- Optional native Shell, command I/O, file reading, directory listing and patch application via the existing authenticated MCP connection. Reuses Coding Tools MCP and an on-demand local MCPHub, with configurable Safe / Trusted modes and idle release.
-- Mobile read-only task details, compatible agent question replies, one-time approvals and a labeled onboarding notification test.
-- Task cards with state-specific quick actions and explicit task IDs; steering receipts distinguish live insertion from queued work.
+- **Optional native Shell & workspace maintenance (Windows)**: Added `workbench_shell`, `workbench_shell_io`, `workbench_read_file`, `workbench_list_dir`, and `workbench_apply_patch` over the existing authenticated MCP connection, bridging Coding Tools MCP via an on-demand local MCPHub with configurable Safe / Trusted modes and idle shutdown.
+- **Mobile details, questions, and onboarding test**: Added read-only mobile task detail pages, supported non-secret agent question replies, one-time approval tickets, and a labeled test notification that runs without starting an agent.
+- **Actionable task cards & steering receipts**: Host task cards now include state-specific quick actions with explicit task IDs; steering receipts distinguish live insertion from queued follow-ups.
 
 ### Remote workflow and presentation
-- Redesigned notification pages for running, completed, failed, approval, question and quota states. Surface key metrics and context usage, complete stage sentences, grouped files and compact recent activity. Original output and secondary details remain expandable.
-- Approval and question forms share clear submission, retry and completion feedback.
-- Caller-owned task cursors avoid cross-client interference and preserve current stage in compact inbox results.
+- **Redesigned mobile notification pages**: Dedicated layouts for running, completed, failed, approval, question, and quota states—surfacing key metrics, context usage, full stage sentences, grouped changed files, and compact recent activity, with raw output and secondary metadata expandable on demand.
+- **Unified form feedback**: Approval and question pages share consistent submission, retry, and completion states.
+- **Caller-owned poll cursors**: Per-caller `after_seq` cursors avoid cross-client interference and preserve the current stage in compact inbox summaries.
 
 ### Reliability and focus
-- Private ntfy acknowledges after persistence and reuses message IDs on retry. Important notices have bounded recovery; finished tasks suppress late progress and expired actions are dropped.
-- Recommended notification settings, periodic/event/hybrid progress, saved per-agent project preferences and Windows idle-restart preferences are preserved. Existing ntfy history survives a temporary read failure.
-- Attachment metadata follows file deadlines; slow HTTP/WS subscriber queues are bounded.
-- Browser execution and automatic Council are archived by default behind `WORKBENCH_ARCHIVED_FEATURES`. Native local parallel dispatch, session resume and handoffs remain available.
+- **Hardened private ntfy delivery**: Acknowledges only after persistence, reuses message IDs on retry, applies bounded recovery to important notices, suppresses late progress for finished tasks, and drops expired action links.
+- **Preserved preferences & history**: Recommended presets, periodic/event/hybrid progress modes, per-agent project defaults, and Windows idle-restart preferences stay intact across restarts; existing ntfy history survives transient read failures.
+- **Bounded resources**: Attachment metadata follows file ticket deadlines; slow HTTP/WS subscriber queues are bounded.
+- **Focused defaults**: Browser execution agents and automatic Council are archived by default behind `WORKBENCH_ARCHIVED_FEATURES=1`. Native local dispatch, parallel tasks, session resume, and handoffs remain the default workflow.
 
 ### Documentation and packaging
-- Updated bilingual README and deployment guides, including Windows service-account Python/PATH requirements for optional maintenance tools.
-- Retained the measured v0.5.0 idle-memory and CPU record with its original measurement scope; no new performance benchmark is claimed.
-- No new runtime dependencies or model calls for the redesigned notification pages.
+- Updated bilingual README and deployment guides, including Windows service-account Python/PATH guidance for optional maintenance tools.
+- Retained the measured v0.5.0 idle-memory and CPU record with its original scope; no new v0.6.0 benchmark is claimed.
+- Zero new runtime dependencies or model calls for the redesigned notification pages.
 
 ## 0.5.0 — First Public Release
 
@@ -32,12 +51,11 @@ ArvoBridge is the public name for the project developed internally as Personal A
 ### Built-in OAuth and Standalone Authentication
 - **Single-owner OAuth on the existing HTTPS endpoint**: Added opt-in OAuth (`WORKBENCH_OAUTH=1`) to the standalone edge gateway with Dynamic Client Registration (DCR), PKCE (`S256`), exact MCP resource binding, rotating refresh tokens, and local revocation stored in a separate state directory. Static Bearer authentication remains available alongside OAuth.
 - **Loopback proxy deployments**: A directly connected trusted tunnel can opt in to client-IP rate limits on OAuth endpoints. Public approvals open directly from chat and notification links, with same-origin submission checks.
-- **Checkout-local state**: The foreground stack, split services and optional Windows daemon controller share a checkout-local default state directory. The controller manages only its own daemon.
+- **Checkout-local state**: The foreground stack, split services, and optional Windows daemon controller share a checkout-local default state directory. The controller manages only its own daemon.
 - **Startup configuration and preview build source**: Applied optional web runtime settings from `.env.local` at startup, and included editable source files and build instructions for the embedded preview bundle (`src/ui/workbench-preview/`).
-
-- **Explicit workspace scope**: Unset project roots preserve trusted-owner multi-project access. Setting WORKBENCH_PROJECT_ROOTS applies a canonical path limit to project selection, file operations, attachments and dispatch in the daemon.
-- **Isolated smoke**: The smoke command starts a separate process with temporary loopback settings, credentials and storage. Use doctor for local Agent CLI discovery.
-- **GitHub source release**: The package is marked private. The source checkout and GitHub Release contain the lockfile for installation with npm ci.
+- **Explicit workspace scope**: Unset project roots preserve trusted-owner multi-project access. Setting `WORKBENCH_PROJECT_ROOTS` applies a canonical path limit to project selection, file operations, attachments, and dispatch in the daemon.
+- **Isolated smoke**: The `smoke` command starts a separate process with temporary loopback settings, credentials, and storage. Use `doctor` for local Agent CLI discovery.
+- **GitHub source release**: The package is marked private. The source checkout and GitHub Release include the lockfile for installation with `npm ci`.
 
 ### Embedded MCP Apps Artifact Preview
 - **9-tool MCP bridge with on-demand gallery**: Added `workbench_preview` and app-only `workbench_preview_asset` (`visibility: ["app"]`) backed by prebuilt `src/gateway/preview-app.html` (`text/html;profile=mcp-app`) registered on `@modelcontextprotocol/server`.

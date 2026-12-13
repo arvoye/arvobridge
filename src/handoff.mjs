@@ -1,3 +1,4 @@
+import { buildContext } from './handoff-context.mjs';
 import { randomBytes } from 'node:crypto';
 import { readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -7,7 +8,7 @@ const HANDOFF_PREFIX = '.workbench-handoff-';
 const HANDOFF_RE = /^\.workbench-handoff-[a-z0-9_-]{4,48}\.md$/i;
 const STALE_MS = 24 * 60 * 60 * 1000;
 
-export function buildHandoffMarkdown({ sourceSessionId, sourceAgent, targetAgent, projectName, cwd, title, messages = [], changedFiles = [], sourceTaskId }) {
+export function buildHandoffMarkdown({ sourceSessionId, sourceAgent, targetAgent, projectName, cwd, title, messages = [], changedFiles = [], sourceTaskId }, context) {
   const lines = [
     '# 跨 Agent 临时交接文档',
     '',
@@ -19,34 +20,16 @@ export function buildHandoffMarkdown({ sourceSessionId, sourceAgent, targetAgent
     ...(title ? [`- **原会话标题**: ${title}`] : []),
     `- **生成时间**: ${new Date().toISOString()}`,
     '',
-    '> 此文件为工作台自动生成的临时交接文档，非长期项目文档。阅读并确认上下文后可随时删除；任务完成后工作台也会自动清理。',
+    '> 此文件为工作台自动生成的临时交接文档，非长期项目文档。阅读并确认上下文后可随时删除；确认读取且任务完成后工作台会尝试清理。',
     '',
   ];
   if (changedFiles.length) {
     lines.push('## 来源任务已改动文件', '');
+    if (changedFiles.length > 40) lines.push('已截断，仅列前 40 / ' + changedFiles.length + ' 项，请回查来源任务。');
     for (const file of changedFiles.slice(0, 40)) lines.push(`- \`${file}\``);
     lines.push('');
   }
-  const turns = messages.slice(-10);
-  if (turns.length) {
-    lines.push('## 最近上下文摘录', '');
-    let budget = 16000;
-    const blocks = [];
-    for (let i = turns.length - 1; i >= 0 && budget > 0; i--) {
-      const role = turns[i].role === 'user' ? 'User' : turns[i].role === 'assistant' ? 'Assistant' : String(turns[i].role || 'Message');
-      const text = String(turns[i].text || '').trim().slice(0, 3000);
-      if (!text) continue;
-      const block = `### ${role}\n\n${text}\n`;
-      if (block.length > budget) {
-        blocks.unshift(block.slice(0, budget) + '\n…(已截断)\n');
-        budget = 0;
-      } else {
-        blocks.unshift(block);
-        budget -= block.length;
-      }
-    }
-    lines.push(...blocks);
-  }
+  lines.push((context ?? buildContext(sourceSessionId, messages)).body);
   return lines.join('\n');
 }
 
@@ -54,9 +37,10 @@ export function writeTempHandoffFile(cwd, payload) {
   const shortId = randomBytes(4).toString('hex');
   const relPath = `${HANDOFF_PREFIX}${shortId}.md`;
   const fullPath = join(cwd, relPath);
-  const content = buildHandoffMarkdown({ ...payload, cwd });
-  writeFileSync(fullPath, content, { encoding: 'utf8', mode: 0o600 });
-  return { relPath, fullPath, bytes: Buffer.byteLength(content, 'utf8') };
+  const context = buildContext(payload.sourceSessionId, payload.messages);
+  const content = buildHandoffMarkdown({ ...payload, cwd }, context);
+  writeFileSync(fullPath, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  return { relPath, fullPath, bytes: Buffer.byteLength(content, 'utf8'), receipt: context.receipt };
 }
 
 export function resolveExplicitHandoffFile(cwd, relPath) {

@@ -1,4 +1,3 @@
-import { activeTools } from './bridge-tools.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
@@ -63,18 +62,17 @@ async function injectEventsCapability(response) {
 
 export function createWorkbenchBridge(request = createWorkbenchClient(), {
   publicBaseUrl = '',
-  archivedFeatures = process.env.WORKBENCH_ARCHIVED_FEATURES === '1',
   maintenance = {},
   previewHtmlPath = process.env.WORKBENCH_PREVIEW_APP_HTML || DEFAULT_PREVIEW_HTML_PATH,
 } = {}) {
   const ctx = { publicBaseUrl };
-  const exposedTools = { ...(archivedFeatures ? tools : activeTools(tools)), ...maintenance };
+  const exposedTools = { ...tools, ...maintenance };
   const previewResourceMeta = buildPreviewResourceMeta(publicBaseUrl);
   const loadPreviewHtml = () => (previewHtmlPath && existsSync(previewHtmlPath) ? readFileSync(previewHtmlPath, 'utf8') : FALLBACK_PREVIEW_HTML);
 
   const mcpHandler = createMcpHandler(() => {
     const server = new McpServer(
-      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.6.0' },
+      { name: 'workbench-bridge', title: 'ArvoBridge', version: '0.7.0' },
       { instructions: WORKBENCH_BRIDGE_INSTRUCTIONS },
     );
     server.registerResource(
@@ -82,7 +80,7 @@ export function createWorkbenchBridge(request = createWorkbenchClient(), {
       PREVIEW_UI_URI,
       {
         title: 'ArvoBridge 本地图片与产物内嵌预览',
-        description: '在对话内直接浏览本机 Agent 生成的原图、多图缩略图、捏合/双击缩放、局部标注、焦点同步与原件下载。',
+        description: '在对话内浏览本机 Agent 生成的原图、多图缩略图、捏合/双击缩放、局部标注、焦点同步与原件下载。',
         mimeType: PREVIEW_MIME_TYPE,
         _meta: previewResourceMeta,
       },
@@ -107,7 +105,7 @@ export function createWorkbenchBridge(request = createWorkbenchClient(), {
         } catch (error) {
           failed = true;
           payload = { error: error instanceof WorkbenchError ? error.payload :
-            { code: 'WORKBENCH_BRIDGE_ERROR', message: 'Workbench 桥接无法处理此请求。' } };
+            { code: 'WORKBENCH_BRIDGE_ERROR', message: 'ArvoBridge 网关暂无法处理此请求。' } };
         }
         if (!failed && payload && typeof payload === 'object' && payload.__mcpResult) {
           return payload.__mcpResult;

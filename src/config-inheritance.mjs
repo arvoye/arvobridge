@@ -27,10 +27,9 @@ export function resolveResourceLock({
   projectCwd,
   sessionId,
   permissionMode,
-  isWeb = false,
   resourceScope,
 }) {
-  const baseRead = Boolean(isWeb || permissionMode === 'read_only' || permissionMode === 'plan');
+  const baseRead = Boolean(permissionMode === 'read_only' || permissionMode === 'plan');
   const scope = normalizeResourceScope(resourceScope);
   if (!scope || scope === 'workspace') {
     return {

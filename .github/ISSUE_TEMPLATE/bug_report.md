@@ -9,7 +9,7 @@ about: Report a deployment or workflow problem
 
 **Environment**
 
-Workbench version, OS, Node.js, agent and MCP client, local or HTTPS connection.
+ArvoBridge version, OS, Node.js, agent and MCP client, and local or HTTPS connection.
 
 **Relevant output**
 

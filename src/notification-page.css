@@ -101,3 +101,12 @@ legend { padding: 0; margin-bottom: 7px; font-weight: 650; }
 .choice small { display: block; }
 textarea { display: block; width: 100%; min-height: 76px; resize: vertical; margin: 4px 0 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; }
 :is(a, button, summary, input, textarea):focus-visible { outline: 2px solid var(--fill); outline-offset: 3px; }
+
+.prose .table-scroll { max-width: 100%; overflow-x: auto; margin: 8px 0 14px; border: 1px solid var(--line); border-radius: 8px; }
+.prose table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.5; }
+.prose th, .prose td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.prose th { background: var(--surface); font-weight: 650; }
+.prose tr:last-child td { border-bottom: 0; }
+.prose .align-left { text-align: left; }
+.prose .align-center { text-align: center; }
+.prose .align-right { text-align: right; }

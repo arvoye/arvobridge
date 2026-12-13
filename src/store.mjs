@@ -52,6 +52,10 @@ export function pruneStoreHistory(data, {
       job.answerArchived = true;
       mutated = true;
     }
+    if (typeof job.executionOutput === 'string' && job.executionOutput.length > maxAnswerChars) {
+      job.executionOutput = job.executionOutput.slice(0, maxAnswerChars) + ARCHIVED_ANSWER_SUFFIX;
+      mutated = true;
+    }
   }
   if (dropIds.size) {
     data.jobs = data.jobs.filter(job => !job || !dropIds.has(job.id));
@@ -96,10 +100,35 @@ export class Store {
     }
     pruneStoreHistory(this.data);
     this._lastPrunedJobCount = this.data.jobs.length;
-    this.save();
+    this.save('startup');
   }
 
-  save() {
+  #timer;
+  #deadline = Infinity;
+  writes = 0;
+  bytes = 0;
+  reasons = Object.create(null);
+
+  // One bounded checkpoint for volatile tool/context updates. Durable transitions
+  // still call save synchronously and cover any pending checkpoint.
+  scheduleProgress(delay = 10000) {
+    const at = Date.now() + delay;
+    if (this.#deadline <= at) return;
+    clearTimeout(this.#timer);
+    this.#deadline = at;
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#deadline = Infinity;
+      try { this.save('progress'); }
+      catch (error) { console.error('Progress checkpoint failed:', error.code ?? 'WRITE_FAILED'); }
+    }, delay).unref();
+  }
+
+  flushProgress() {
+    if (this.#timer) this.save('flush');
+  }
+
+  save(reason = 'other') {
     if (this.data.jobs.length > RECENT_FULL_TERMINAL_JOBS + 8 && this.data.jobs.length >= this._lastPrunedJobCount + 8) {
       pruneStoreHistory(this.data);
       this._lastPrunedJobCount = this.data.jobs.length;
@@ -112,6 +141,12 @@ export class Store {
       for (let attempt = 0; ; attempt++) {
         try {
           renameSync(tmp, this.path);
+          this.writes++;
+          this.reasons[reason] = (this.reasons[reason] ?? 0) + 1;
+          this.bytes += Buffer.byteLength(body);
+          clearTimeout(this.#timer);
+          this.#timer = undefined;
+          this.#deadline = Infinity;
           return;
         } catch (error) {
           if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= delays.length) throw error;
