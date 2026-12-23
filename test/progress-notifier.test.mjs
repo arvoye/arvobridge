@@ -303,3 +303,41 @@ test('PushNotifier persists delivered dedupe keys across restart and server inte
   await wait(60);
   assert.equal(pushCalls.length, countBeforeSilent, 'notify: silent task must not send direct push');
 });
+
+test('normal/recommended presets preserve inherited limits, re-enable over silent parent, and factory_default resets all', () => {
+  const base = normalizeNotificationConfig({
+    min_milestone_gap_sec: 300,
+    progress_interval_min: 10,
+    silence_threshold_min: 20,
+    tool_silence_threshold_min: 30,
+  });
+  for (const mode of ['default', 'normal', 'recommended']) {
+    assert.deepEqual(normalizeNotificationConfig(mode, base), base);
+  }
+  const silentParent = normalizeNotificationConfig('silent', base);
+  assert.equal(normalizeNotificationConfig('default', silentParent).progress_enabled, false);
+  for (const mode of ['normal', 'recommended']) {
+    const restored = normalizeNotificationConfig(mode, silentParent);
+    assert.equal(restored.progress_enabled, true);
+    assert.equal(restored.progress_mode, 'hybrid');
+    assert.equal(restored.silence_enabled, true);
+    assert.ok(restored.enabled_events.includes('task.completed'));
+    assert.equal(restored.min_milestone_gap_sec, 300);
+    assert.equal(restored.progress_tiers[0].interval_min, 10);
+    assert.equal(restored.silence_threshold_min, 20);
+    assert.equal(restored.tool_silence_threshold_min, 30);
+  }
+  assert.equal(normalizeNotificationConfig('factory_default', base).min_milestone_gap_sec, DEFAULT_NOTIFICATION_CONFIG.min_milestone_gap_sec);
+  assert.equal(normalizeNotificationConfig('factory_default', base).progress_tiers[0].interval_min, DEFAULT_NOTIFICATION_CONFIG.progress_tiers[0].interval_min);
+});
+
+test('setProjectDefaults preserves inherited global notification limits when applying recommended preset', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'wb-notif-inherit-'));
+  const app = createWorkbenchServer({ stateDir: dir, cwd: dir, port: 0, token: 'a'.repeat(64) });
+  t.after(async () => { await app.stop(); rmSync(dir, { recursive: true, force: true }); });
+  app.workbench.setDefaults({ notifications: { progress_interval_min: 10, silence_threshold_min: 20, min_milestone_gap_sec: 120 } });
+  const saved = app.workbench.setProjectDefaults('local', { notifications: 'recommended' });
+  assert.equal(saved.defaults.notifications.progress_tiers[0].interval_min, 10);
+  assert.equal(saved.defaults.notifications.silence_threshold_min, 20);
+  assert.equal(saved.defaults.notifications.min_milestone_gap_sec, 120);
+});

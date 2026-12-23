@@ -88,7 +88,7 @@ Cloudflare Named Tunnel、Tailscale Funnel 或自托管反代也可按标准反�
 
 ## 4. 手机通知与审批（可选）
 
-以下流程适用于 v0.6.x。使用上一版请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
+以下流程适用于 v0.6.0+。使用 v0.5.0 请参阅 [v0.5.0 指南](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.zh-CN.md)。
 
 ### 订阅、配置与测试
 

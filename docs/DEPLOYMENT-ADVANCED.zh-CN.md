@@ -110,11 +110,13 @@ curl -i -X POST https://your-assigned-name.ngrok-free.app/mcp/workbench-bridge
 | 换取令牌返回 `invalid_target` | 请求中的 `resource` 不是完整的 `https://<域名>/mcp/workbench-bridge` | 在客户端填写完整 MCP 地址，令牌严格绑定到该资源 |
 | 同一个授权码第二次换不出令牌 | OAuth 授权码仅限一次性使用 | 属正常行为，从客户端重新发起授权即可 |
 | 切换后端时旧 ngrok 进程无法结束 | 旧进程由其他账户或管理员权限启动 | 通过本机 ngrok Agent API（默认 `http://127.0.0.1:4040/api/tunnels`）查看并管理隧道 |
+| ACP 任务以 `ACP_PROMPT_TIMEOUT` 结束（`retry_safe: false`） | 等待 ACP Agent 期间触发静默或单轮上限超时（已请求 `session/cancel`） | 先核查会话历史与 `git status` 再决定是否续接，切勿盲目重跑；如确需更长静默窗口，可在 `.env.local` 调整 `WORKBENCH_ACP_IDLE_TIMEOUT_MS` 或 `WORKBENCH_TURN_MAX_MS` |
+| AGY 额度返回 `QUOTA_UNSUPPORTED` | 本机 AGY CLI 低于 `1.5.22`，不支持只读 `agy usage --json` | 升级 AGY CLI 至 `>= 1.5.22` 以启用零推理额度查询；不影响 AGY 正常派发与执行 |
 
 ## 日常运行、升级与平台范围
 
 - **独立进程**：ArvoBridge 与 HTTPS 隧道分开运行。公网域名变更后，需同步更新 `.env.local`、重启 ArvoBridge，并更新 MCP 客户端与 `ntfy` 中的地址。
-- **平滑升级**：等活跃任务和待审批项结束后停止 ArvoBridge，拉取更新，重新执行 `npm ci` 和 `npm start`。若工具定义有变更，在 MCP 客户端里刷新一次工具列表。升级时保留原状态目录与独立凭据。
+- **平滑升级与回滚**：等活跃任务和待审批项结束后停止 ArvoBridge，拉取更新，重新执行 `npm ci` 和 `npm start`。从 `v0.7.0` 升级至 `v0.8.0` 保留原状态目录、凭据及 MCP 工具定义；若从 `v0.6.x` 或更早版本升级，请在 MCP 客户端里刷新一次工具列表。如需回滚，停止服务后切回旧标签（如 `git checkout v0.7.0`），运行 `npm ci` 并重启即可。
 - **平台范围**：完整安装检查、自动化测试与公网 OAuth 验收均在 Windows / Node.js 24 下完成。文中提供对应 POSIX 命令，macOS 与 Linux 的后台常驻及公网路由需在目标设备实测。
 
 ## 可选 Python 文档提取器
@@ -125,7 +127,7 @@ curl -i -X POST https://your-assigned-name.ngrok-free.app/mcp/workbench-bridge
 
 ## 通知补收与保留
 
-- **保留上限**：v0.6.x 最多保留 64 条待投递的重要 ntfy 通知、最长 12 小时（受操作实际期限与有限重试次数约束）。内置接收端最多保留 200 条消息、最长 12 小时。
+- **保留上限**：v0.6.0+ 最多保留 64 条待投递的重要 ntfy 通知、最长 12 小时（受操作实际期限与有限重试次数约束）。内置接收端最多保留 200 条消息、最长 12 小时。
 - **去重与链接**：私有内置接收端支持稳定回执键（外部 ntfy 服务器可能忽略该字段）。请仅在可信私有频道中打开链接，离线补收沿用上一次收到的消息 ID。只读详情复用有界通知历史；已处理或过期的审批和提问无法通过旧链接继续。
 - **排障思路**：分别核对发送状态、接收端 `/v1/health`、手机订阅与 VPN 路径，以及锁屏送达结果。HTTP 回执确认服务器已接收；持续故障会记入本机通知并可通过其他已配置频道提醒，私有频道恢复接收后会回报恢复——无需额外监控进程或模型调用。
 

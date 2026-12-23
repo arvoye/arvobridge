@@ -3,7 +3,7 @@
 </p>
 <p align="center"><strong>Think in chat. Build locally.</strong> · <a href="#快速开始">快速开始</a> · <a href="./README.md">English</a></p>
 
-<p align="center"><strong>v0.7.0</strong> · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
+<p align="center"><strong>v0.8.0</strong> · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 
 在 ChatGPT 里把想法聊清楚，选好方案，就在原对话里说下一步怎么做。ArvoBridge 通过 MCP 把任务交给你电脑上的 **Codex、Antigravity（AGY）或 DeepSeek Harness（DSH）**，再把进展和成果带回对话。
 
@@ -110,7 +110,7 @@ AGY 正在收尾，临时想补一条要求，可以追加到当前会话。接�
 
 [部署指南](./DEPLOYMENT.zh-CN.md) · [进阶配置](./docs/DEPLOYMENT-ADVANCED.zh-CN.md) · [架构与 Agent 支持](./docs/ARCHITECTURE.md) · [更新日志](./CHANGELOG.md)
 
-- 升级到 v0.7.0 后，请刷新 MCP 工具列表。内嵌画廊与聊天附件取决于宿主支持。手机审批页和文件交换页目前为中文。
-- Windows 上曾验证 v0.5.0 的公网 ChatGPT OAuth 和 v0.6.0 的干净安装及隔离 OAuth。macOS 和 Linux 的后台常驻与公网路由仍需在目标设备验证。
+- 从 v0.7.0 升级沿用相同的 9 工具 MCP 定义（若从 v0.6.x 或更早版本升级，请刷新 MCP 工具列表）。AGY 额度查询仅使用只读 `agy usage --json`（需 AGY CLI >= 1.5.22），旧版会降级为 `QUOTA_UNSUPPORTED` 而不再回退到对话模式。内嵌画廊与聊天附件取决于宿主支持。手机审批页和文件交换页目前为中文。
+- 完整的 Windows 干净隔离验收（`npm ci`、`doctor`、`smoke`、`135/135` 测试与 `v0.7.0` 状态升级）在功能一致的改版本号前候选中通过，`v0.8.0` 完成了版本一致性与语法检查。更早的 Windows 验收涵盖 v0.5.0 的公网 ChatGPT OAuth 与 v0.6.0 的隔离 OAuth 测试。真实外部 CLI、v0.8.0 公网 OAuth，以及 macOS/Linux 后台常驻与公网路由仍需在目标设备实测。
 
 [参与贡献](./CONTRIBUTING.md) · [第三方致谢](./THIRD_PARTY_NOTICES.md) · [AGPL-3.0-only](./LICENSE)

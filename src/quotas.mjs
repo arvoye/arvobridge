@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process';
-import { open } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const dshBalanceKey = 'WORKBENCH_DSH_BALANCE_API_KEY';
-const CHILD_ENV_STRIP_RE = /^WORKBENCH_(?:DSH_BALANCE_API_KEY|TOKEN|AGY_|NTFY_|BARK_|PUSH_|PUSHOVER_|TELEGRAM_|WEBHOOK_|PUBLIC_BASE_URL(?:_FILE)?$)/i;
+const CHILD_ENV_STRIP_RE = /^(?:WORKBENCH_(?:DSH_BALANCE_API_KEY|TOKEN(?:_FILE)?$|AGY_|NTFY_|BARK_|PUSH_|PUSHOVER_|TELEGRAM_|WEBHOOK_|PUBLIC_BASE_URL(?:_FILE)?$|PROJECT_ROOTS$|APPROVAL_KEY_SHA256$|APPROVAL_MODE$|TRUST_MODE$|STRICT_OPERATOR$|OAUTH$|MAINTENANCE(?:_|$)|TURN_MAX_MS$|ACP_IDLE_TIMEOUT_MS$|PYTHON$|CONFIG$|STATE_DIR$|DATA$|BIND$|PORT$|CWD$|DISABLE_WARMUP$|DISABLE_PUSH$|BASE_URL$|PREVIEW_APP_HTML$)|GATEWAY_(?:BIND|PORT|ALLOWED_HOSTS|OAUTH_TRUST_LOOPBACK_PROXY)$|BRIDGE_(?:PORT|TOKEN_FILE|ALLOWED_HOSTS)$|NTFY_(?:ENABLE|TOPIC)$)/i;
 
 export function quotaChildEnvironment(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !CHILD_ENV_STRIP_RE.test(key)));
@@ -62,20 +62,70 @@ export function agyQuota(result) {
   return quota(windows);
 }
 
-function runAgyQuotaCommand(command, args, cwd, timeout) {
+function killQuotaTree(pid) {
+  if (!pid) return;
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'],
+      { stdio: 'ignore', windowsHide: true, env: quotaChildEnvironment() });
+    killer.on('error', () => {});
+    killer.unref();
+  } else {
+    try { process.kill(pid, 'SIGKILL'); } catch {}
+  }
+}
+
+function runAgyQuotaCommand(command, args, cwd, timeout, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(Object.assign(new Error('Quota aborted'), { aborted: true, killed: true })); return; }
     if (timeout <= 0) { reject(Object.assign(new Error('Quota timeout'), { killed: true })); return; }
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      killQuotaTree(child.pid);
+      try { child.kill('SIGKILL'); } catch {}
+      reject(Object.assign(new Error('Quota aborted'), { aborted: true, killed: true }));
+    };
     const child = execFile(command, args, { cwd, timeout, killSignal: 'SIGKILL', windowsHide: true, maxBuffer: 256 * 1024,
       env: { ...quotaChildEnvironment(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
-      (error, stdout) => error ? reject(error) : resolve(stdout));
+      (error, stdout) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (done) return;
+        done = true;
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    signal?.addEventListener('abort', onAbort, { once: true });
     child.stdin?.on('error', () => {});
     child.stdin?.end();
   });
 }
 
-export async function readAgyQuota(command, cwd, run = runAgyQuotaCommand) {
-  const deadline = Date.now() + 12_000;
-  const exec = args => run(command, args, cwd, deadline - Date.now());
+const agyVersionCache = new Map();
+
+async function resolveAgyVersion(command, exec, useCache) {
+  let cacheKey = null;
+  if (useCache && typeof command === 'string') {
+    try {
+      const st = await stat(command);
+      cacheKey = `${command}|${st.mtimeMs}|${st.size}`;
+      const hit = agyVersionCache.get(cacheKey);
+      if (hit) return hit;
+    } catch {}
+  }
+  const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(await exec(['--version']));
+  if (!version) return null;
+  const parsed = version.slice(1, 4).map(Number);
+  if (cacheKey) {
+    if (agyVersionCache.size >= 8) agyVersionCache.clear();
+    agyVersionCache.set(cacheKey, parsed);
+  }
+  return parsed;
+}
+
+export async function readAgyQuota(command, cwd, run = runAgyQuotaCommand, signal, { standaloneOnly = false } = {}) {
+  const deadline = Date.now() + 30_000;
+  const exec = args => run(command, args, cwd, deadline - Date.now(), signal);
   const unavailable = (reason, message) => {
     const result = quotaUnavailable(message);
     result.error.reason = reason;
@@ -83,13 +133,16 @@ export async function readAgyQuota(command, cwd, run = runAgyQuotaCommand) {
   };
   let output;
   try {
-    const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(await exec(['--version']));
-    if (!version) return unavailable('CLI_BAD_VERSION', '无法识别 AGY CLI 版本');
-    const [, major, minor, patch] = version.map(Number);
+    const parsedVersion = await resolveAgyVersion(command, exec, run === runAgyQuotaCommand);
+    if (!parsedVersion) return unavailable('CLI_BAD_VERSION', '无法识别 AGY CLI 版本');
+    const [major, minor, patch] = parsedVersion;
     if (major < 1 || (major === 1 && (minor < 1 || (minor === 1 && patch < 11)))) {
       return quotaUnavailable('当前 AGY 版本不支持可确认的只读额度查询', 'QUOTA_UNSUPPORTED');
     }
     const standalone = major > 1 || minor > 5 || (minor === 5 && patch >= 22);
+    if (standaloneOnly && !standalone) {
+      return quotaUnavailable('当前 AGY 版本缺少独立只读 usage 子命令，已拒绝回退到对话模式', 'QUOTA_UNSUPPORTED');
+    }
     output = await exec(standalone ? ['usage', '--json']
       : ['-p', '/usage', '--output-format', 'json', '--settings', '{"disableSlashCommands":false}']);
   } catch (error) {
@@ -106,7 +159,7 @@ export async function readAgyQuota(command, cwd, run = runAgyQuotaCommand) {
 const QUOTA_FRESH_MS = 60_000;
 const QUOTA_STALE_MS = 1_800_000;
 
-function cachedQuotaReader(read, now, { failureTtl = QUOTA_FRESH_MS, onAvailable } = {}) {
+function cachedQuotaReader(read, now, { freshTtl = QUOTA_FRESH_MS, failureTtl = QUOTA_FRESH_MS, onAvailable } = {}) {
   let cache;
   return (key, probe, staleOk, ...args) => {
     const t = now();
@@ -124,7 +177,7 @@ function cachedQuotaReader(read, now, { failureTtl = QUOTA_FRESH_MS, onAvailable
           entry.value = value;
           entry.pending = undefined;
           if (value.status === 'available') {
-            entry.expires = sampled + QUOTA_FRESH_MS;
+            entry.expires = sampled + freshTtl;
             entry.stale = { ...value, stale: true };
             entry.staleUntil = sampled + QUOTA_STALE_MS;
             try { onAvailable?.(value); }
@@ -140,9 +193,13 @@ function cachedQuotaReader(read, now, { failureTtl = QUOTA_FRESH_MS, onAvailable
   };
 }
 
-export function createAgyQuotaReader({ read = readAgyQuota, now = Date.now, onAvailable } = {}) {
-  const cached = cachedQuotaReader(read, now, { failureTtl: 5000, onAvailable });
-  return (command, cwd, probe, { staleOk = false } = {}) => cached(command, probe, staleOk, command, cwd);
+export function createAgyQuotaReader({ read = readAgyQuota, now = Date.now, onAvailable, freshTtl = QUOTA_FRESH_MS, failureTtl = 5000, standaloneOnly = false } = {}) {
+  const cached = cachedQuotaReader(
+    (command, cwd, signal) => read(command, cwd, undefined, signal, standaloneOnly ? { standaloneOnly: true } : undefined),
+    now,
+    { freshTtl, failureTtl, onAvailable },
+  );
+  return (command, cwd, probe, { staleOk = false, signal } = {}) => cached(command, probe, staleOk, command, cwd, signal);
 }
 
 async function readDshBalance(env, fetchBalance, now) {
@@ -178,12 +235,19 @@ async function readDshBalance(env, fetchBalance, now) {
   }
 }
 
-async function readDshCost(env) {
+const dshLedgerCache = new Map();
+
+export async function readDshCost(env = process.env) {
   const path = env.WORKBENCH_DSH_LEDGER_PATH?.trim() ||
     join(env.DSH_HOME || join(homedir(), '.dsh'), 'storages', 'cost-meter', 'ledger.json');
   try {
+    const st = await stat(path);
+    const cached = dshLedgerCache.get(path);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.value;
+    }
     await using file = await open(path, 'r');
-    const { mtime } = await file.stat();
+    const { mtime, mtimeMs, size } = await file.stat();
     const { days } = JSON.parse(await file.readFile('utf8'));
     if (!days || typeof days !== 'object' || Array.isArray(days)) throw new Error();
     let totalCny = 0;
@@ -200,8 +264,12 @@ async function readDshCost(env) {
     const amount = daily.reduce((sum, day) => sum + day.amount, 0);
     if (!Number.isFinite(amount)) throw new Error();
     const period = daily.length ? { start_date: daily[0].date, end_date: daily.at(-1).date } : null;
-    return { status: 'available', amount, currency: 'USD', ...(hasCny ? { amount_cny: Math.round(totalCny * 10000) / 10000 } : {}), period, days: daily, updated_at: mtime.toISOString() };
+    const value = { status: 'available', amount, currency: 'USD', ...(hasCny ? { amount_cny: Math.round(totalCny * 10000) / 10000 } : {}), period, days: daily, updated_at: mtime.toISOString() };
+    if (dshLedgerCache.size >= 4) dshLedgerCache.clear();
+    dshLedgerCache.set(path, { mtimeMs, size, value });
+    return value;
   } catch (error) {
+    dshLedgerCache.delete(path);
     return error.code === 'ENOENT' ? quotaUnavailable('未找到 DSH 费用账本', 'DSH_LEDGER_NOT_FOUND') :
       quotaUnavailable('无法读取 DSH 费用账本', 'DSH_LEDGER_UNAVAILABLE');
   }

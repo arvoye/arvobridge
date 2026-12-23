@@ -104,7 +104,9 @@ export class Workbench {
   #catalogs = new Map();
   #nativeCatalogs = new Map();
   #probes = new Map();
-  #agyQuota = createAgyQuotaReader({ onAvailable: quota => {
+  #activeProbes = new Set();
+  #probeAborts = new Set();
+  #agyQuota = createAgyQuotaReader({ freshTtl: 180_000, failureTtl: 30_000, standaloneOnly: true, onAvailable: quota => {
     if (!this.#closing) this.observeQuotaSnapshot('agy', quota);
   } });
   #dshQuota = createDshQuotaReader();
@@ -310,7 +312,7 @@ export class Workbench {
   }
 
   observeQuotaSnapshot(agentId, quota, now = Date.now()) {
-    if (!quota || quota.status !== 'available') return [];
+    if (this.#closing || !quota || quota.status !== 'available') return [];
     const alerts = this.quotaAlerts.observe(agentId, quota, now);
     const cfg = this.#notificationConfigFor();
     const emitted = [];
@@ -667,21 +669,22 @@ export class Workbench {
     return null;
   }
 
-  #probe(spec, cwd, operation, { staleOk = false } = {}) {
-    if (this.#closing) throw new RequestError('工作台正在退出', 503);
+  #probe(spec, cwd, operation, { staleOk = false, signal } = {}) {
+    if (this.#closing || signal?.aborted) throw new RequestError('工作台正在退出', 503);
     const key = JSON.stringify([operation, spec.command, spec.args, cwd]);
     const now = Date.now();
+    const freshTtl = operation === 'usage' ? 180_000 : 60_000;
     const cached = this.#probes.get(key);
     if (cached) {
       if (cached.expires > now) return cached.result;
       if (staleOk && cached.value !== undefined && cached.staleUntil > now) {
         if (!cached.refreshing) {
           cached.refreshing = true;
-          void this.#runProbe(spec, cwd, operation).then(val => {
+          void this.#runProbe(spec, cwd, operation, signal).then(val => {
             if (!val.error) {
               cached.value = val;
               cached.result = Promise.resolve(val);
-              cached.expires = Date.now() + 60_000;
+              cached.expires = Date.now() + freshTtl;
               cached.staleUntil = Date.now() + 1_800_000;
             }
           }).catch(() => {}).finally(() => { cached.refreshing = false; });
@@ -692,14 +695,19 @@ export class Workbench {
           : cached.value);
       }
     }
-    const entry = { expires: now + 60_000, staleUntil: now + 1_800_000, result: null, value: undefined, refreshing: false };
-    const result = this.#runProbe(spec, cwd, operation).then(val => {
+    if (this.#probes.size >= 32) {
+      for (const [k, v] of this.#probes) {
+        if (v.staleUntil <= now) this.#probes.delete(k);
+      }
+    }
+    const entry = { expires: now + freshTtl, staleUntil: now + 1_800_000, result: null, value: undefined, refreshing: false };
+    const result = this.#runProbe(spec, cwd, operation, signal).then(val => {
       if (val.error) {
         entry.expires = Date.now() + 5000;
         entry.staleUntil = entry.expires;
       } else {
         entry.value = val;
-        entry.expires = Date.now() + 60_000;
+        entry.expires = Date.now() + freshTtl;
         entry.staleUntil = Date.now() + 1_800_000;
       }
       return val;
@@ -709,7 +717,8 @@ export class Workbench {
     return result;
   }
 
-  async #runProbe(spec, cwd, operation) {
+  async #runProbe(spec, cwd, operation, signal) {
+    if (this.#closing || signal?.aborted) return { error: '工作台正在退出' };
     if (operation === 'catalog' && spec.protocol === 'codex') {
       const live = this.#findLiveCodexConnection();
       if (live) {
@@ -724,9 +733,14 @@ export class Workbench {
       }
     }
     let connection;
+    const onAbort = () => { void connection?.close(); };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
+      if (this.#closing || signal?.aborted) return { error: '工作台正在退出' };
       connection = new AgentConnection(spec, cwd);
+      this.#activeProbes.add(connection);
       await connection.init();
+      if (this.#closing || signal?.aborted) return { error: '工作台正在退出' };
       if (operation === 'health') return {};
       if (connection.codex) {
         const [models, quota, skills] = await Promise.all([connection.models(), connection.quota(), connection.skills(cwd)]);
@@ -745,7 +759,13 @@ export class Workbench {
       return { options, commands };
     } catch (error) {
       return { error: error.message };
-    } finally { await connection?.close(); }
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      if (connection) {
+        this.#activeProbes.delete(connection);
+        await connection.close();
+      }
+    }
   }
 
   async describeAgents({ health = false, probe = false, refreshQuota = false, projectId = 'local', agentId, staleOk = false } = {}) {
@@ -758,11 +778,18 @@ export class Workbench {
         runtime_state: !enabled ? 'disabled' : !installed ? 'unavailable' : 'available' };
       const check = !this.projectAreaReadOnly && found && (probe || (!health && protocol === 'codex'));
       const key = JSON.stringify([id, cwd]);
-      const [observed, agyQuota, dshQuota] = await Promise.all([
-        check ? this.#probe(spec, cwd, health ? 'health' : 'catalog', { staleOk: useSwr }) : {},
-        !this.projectAreaReadOnly && !health && found && id === 'agy' ? this.#agyQuota(spec.command, cwd, refreshQuota || probe, { staleOk: useSwr }) : undefined,
-        !this.projectAreaReadOnly && !health && enabled && id === 'dsh' ? this.#dshQuota(refreshQuota, { staleOk: useSwr }) : undefined,
-      ]);
+      const probeAbort = new AbortController();
+      this.#probeAborts.add(probeAbort);
+      let observed, agyQuota, dshQuota;
+      try {
+        [observed, agyQuota, dshQuota] = await Promise.all([
+          check ? this.#probe(spec, cwd, health ? 'health' : 'catalog', { staleOk: useSwr, signal: probeAbort.signal }) : {},
+          !this.projectAreaReadOnly && !health && found && id === 'agy' ? this.#agyQuota(spec.command, cwd, refreshQuota || probe, { staleOk: useSwr, signal: probeAbort.signal }) : undefined,
+          !this.projectAreaReadOnly && !health && enabled && id === 'dsh' ? this.#dshQuota(refreshQuota, { staleOk: useSwr }) : undefined,
+        ]);
+      } finally {
+        this.#probeAborts.delete(probeAbort);
+      }
       if (check) entry.runtime_state = observed.error ? 'probe_failed' : 'ready';
       if (observed.error) entry.error = { code: 'PROBE_FAILED', message: observed.error };
       if (enabled && spec.diagnostic) entry.error = { code: 'AGENT_UNAVAILABLE', message: spec.diagnostic };
@@ -1044,7 +1071,14 @@ export class Workbench {
     }
     if ('notifications' in input) {
       if (input.notifications === null) delete target.notifications;
-      else target.notifications = normalizeNotificationConfig(input.notifications, target.notifications ?? current.notifications ?? DEFAULT_NOTIFICATION_CONFIG);
+      else {
+        const inheritedBase = resolveNotificationLayer({
+          defaults: this.data.defaults,
+          projectDefaults: current,
+          agentId: scopedAgent,
+        });
+        target.notifications = normalizeNotificationConfig(input.notifications, inheritedBase);
+      }
     }
     if (scopedAgent) {
       const agentsMap = { ...(current.agents ?? {}) };
@@ -3266,6 +3300,8 @@ export class Workbench {
       }
       status = result.status;
       errorMessage = result.error;
+      if (result.errorCode) job.errorCode = result.errorCode;
+      if (result.timeoutDiagnostics) job.timeoutDiagnostics = result.timeoutDiagnostics;
       if (result.reconciled) this.#views.delete(session.id);
     } catch (error) {
       const kind = error.rpcData?.kind;
@@ -3284,7 +3320,9 @@ export class Workbench {
         ? [...session.replay, ...messages.filter(message => message.jobId === job.id)] : messages).slice(-100);
       this.#clearApprovals(job.id, 'runtime_closed');
       if (handle && this.#connections.get(session.id) === handle) {
-        if (handle.connection.rpc.closed || (handle.connection.codex && ['unknown', 'failed'].includes(status))) {
+        if (handle.connection.rpc.closed ||
+            (handle.connection.codex && ['unknown', 'failed'].includes(status)) ||
+            (job.timeoutDiagnostics && !job.timeoutDiagnostics.settled_after_cancel)) {
           await this.#release(session.id);
         } else await this.#idle(session.id, handle);
       }
@@ -3455,8 +3493,15 @@ export class Workbench {
     for (const tracker of this.#progressTrackers.values()) tracker.stop();
     this.#progressTrackers.clear();
     for (const id of [...new Set([...this.#approvals.keys(), ...this.#questions.keys()])]) this.#clearApprovals(id, 'shutdown');
-    // Drain agent connections and running jobs BEFORE closing pushNotifier so shutdown task.blocked alerts still deliver!
-    await Promise.allSettled([...Array.from(this.#connections.keys(), id => this.#release(id)), this.#locks.drainAll()]);
+    for (const ac of this.#probeAborts) ac.abort();
+    this.#probeAborts.clear();
+    // Drain agent connections, temporary probes, and running jobs BEFORE closing pushNotifier so shutdown task.blocked alerts still deliver!
+    await Promise.allSettled([
+      ...Array.from(this.#connections.keys(), id => this.#release(id)),
+      ...Array.from(this.#activeProbes, conn => conn.close()),
+      this.#locks.drainAll(),
+    ]);
+    this.#activeProbes.clear();
     await this.pushNotifier.flush(3000);
     this.pushNotifier.close();
     this.tickets.clear();

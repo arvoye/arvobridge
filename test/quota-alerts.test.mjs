@@ -340,7 +340,11 @@ test('Workbench observeQuotaSnapshot formats and dispatches ntfy notifications w
     assert.match(sent[0].body.title, /\[额度告急 4%\] CODEX/);
     assert.equal(sent[0].body.priority, 5);
 
-    const reset = new Date(2026, 11, 13, 20, 15).toISOString();
+    const futureResetDate = new Date(baseNow + 72 * 3600_000);
+    futureResetDate.setSeconds(0, 0);
+    const pad2 = n => String(n).padStart(2, '0');
+    const expectedResetLabel = `${pad2(futureResetDate.getMonth() + 1)}-${pad2(futureResetDate.getDate())} ${pad2(futureResetDate.getHours())}:${pad2(futureResetDate.getMinutes())}`;
+    const reset = futureResetDate.toISOString();
     const snapshot = {
       status: 'available',
       windows: [
@@ -356,7 +360,7 @@ test('Workbench observeQuotaSnapshot formats and dispatches ntfy notifications w
     assert.equal(sent.length, 2);
     assert.equal(sent[1].body.title, '[额度已恢复] CODEX · 5h');
     assert.equal(sent[1].body.priority, 3);
-    assert.equal(sent[1].body.message, '5h 额度窗口已重置恢复至 100%（此前最低 4%）\n周额度剩余 56%（预计 12-13 20:15 重置）');
+    assert.equal(sent[1].body.message, `5h 额度窗口已重置恢复至 100%（此前最低 4%）\n周额度剩余 56%（预计 ${expectedResetLabel} 重置）`);
 
     // 20% warning uses elevated priority 4 so it never hides behind routine progress/restart pushes
     const warnMsg = formatPushMessage({ type: 'quota.low', agent: 'agy', summary: 'Gemini 周额度 19%', quota: { label: 'Gemini 周额度', remaining_percent: 19, threshold: 20, urgent: false } });

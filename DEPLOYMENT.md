@@ -88,7 +88,7 @@ Your client should discover **9 tools** by default (the [optional maintenance se
 
 ## 4. Phone notifications and approvals (optional)
 
-These steps apply to v0.6.x. For v0.5.0, see the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
+These steps apply to v0.6.0+. For v0.5.0, see the [v0.5.0 guide](https://github.com/arvoye/arvobridge/blob/v0.5.0/DEPLOYMENT.md).
 
 ### Setup and test
 

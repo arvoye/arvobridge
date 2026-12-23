@@ -681,28 +681,41 @@ export class AgentConnection {
     let turn;
     let turnTimer;
     let turnDeadline = 0;
-    let turnRemaining = 600000;
+    const promptIdleMs = Math.max(50, Number(prefs.idleTimeoutMs) || Number(process.env.WORKBENCH_ACP_IDLE_TIMEOUT_MS) || 600000);
+    let turnRemaining = promptIdleMs;
     let turnPaused = 0;
     let turnPauseStartedAt = 0;
     let onTurnTimeout;
-    const maxTurnMs = Math.max(600000, Number(process.env.WORKBENCH_TURN_MAX_MS) || 3_600_000);
-    let maxTurnDeadline = Date.now() + maxTurnMs;
+    const startedAt = Date.now();
+    let lastActivityAt = startedAt;
+    let lastEventKind = 'prompt_sent';
+    let lastToolSummary = null;
+    let toolCallCount = 0;
+    const activeTools = new Map();
+    const maxTurnMs = Math.max(promptIdleMs, Number(prefs.maxTurnMs) || Number(process.env.WORKBENCH_TURN_MAX_MS) || 3_600_000);
+    let maxTurnDeadline = startedAt + maxTurnMs;
     let lastTouchAt = 0;
     const armTurnTimer = ms => {
       clearTimeout(turnTimer);
       turnDeadline = Date.now() + ms;
       turnTimer = setTimeout(() => onTurnTimeout?.(), ms);
     };
-    const touchActivity = () => {
+    const touchActivity = (eventKind) => {
       const now = Date.now();
-      if (turnPaused > 0 || now - lastTouchAt < 5000) return;
+      lastActivityAt = now;
+      if (eventKind) lastEventKind = eventKind;
+      if (turnPaused > 0) return;
+      const throttleMs = Math.min(5000, Math.floor(promptIdleMs / 4));
+      if (now - lastTouchAt < throttleMs) return;
       lastTouchAt = now;
-      if (this.codex) {
-        if (!turnTimer || !onTurnTimeout) return;
-        const nextDeadline = Math.min(now + 600000, maxTurnDeadline);
-        if (nextDeadline > turnDeadline + 1000) armTurnTimer(Math.max(1000, nextDeadline - now));
-      } else {
-        this.rpc.touchCall('session/prompt', 600000, maxTurnDeadline);
+      if (turnTimer && onTurnTimeout) {
+        const nextDeadline = Math.min(now + promptIdleMs, maxTurnDeadline);
+        if (nextDeadline > turnDeadline + Math.min(1000, Math.floor(promptIdleMs / 4))) {
+          armTurnTimer(Math.max(50, nextDeadline - now));
+        }
+      }
+      if (!this.codex) {
+        this.rpc.touchCall('session/prompt', promptIdleMs + 30000, maxTurnDeadline + 30000);
       }
     };
     const pauseTurnTimer = () => {
@@ -788,10 +801,11 @@ export class AgentConnection {
         }
       }
       if (!this.codex && method === 'session/update' && value.sessionId === native) {
-        touchActivity();
         const event = value.update;
         if (!event) return;
+        touchActivity(event.sessionUpdate || 'session_update');
         if (event.sessionUpdate === 'tool_call' || event.sessionUpdate === 'tool_call_update') {
+          if (event.sessionUpdate === 'tool_call') toolCallCount += 1;
           const prior = approval.toolCalls.get(event.toolCallId) ?? null;
           const merged = {
             ...(prior ?? {}),
@@ -805,6 +819,12 @@ export class AgentConnection {
           const act = acpActivity(event, prior);
           if (act) onActivity(act);
           const doneTool = ['completed', 'failed', 'cancelled'].includes(event.status);
+          const toolLabel = act?.summary || merged.title || merged.kind || 'tool';
+          lastToolSummary = toolLabel;
+          if (event.toolCallId) {
+            if (doneTool) activeTools.delete(event.toolCallId);
+            else activeTools.set(event.toolCallId, toolLabel);
+          }
           onHeartbeat?.({
             kind: doneTool ? 'tool_end' : 'tool_start',
             tool_id: event.toolCallId,
@@ -946,14 +966,85 @@ export class AgentConnection {
           acpPromptBlocks.push(img);
         }
       }
-      let activeCall = this.rpc.call('session/prompt', { sessionId: native, prompt: acpPromptBlocks }, 600000);
+      const rpcSafetyTimeoutMs = Math.max(promptIdleMs + 30000, maxTurnMs + 30000);
+      let activeCall = this.rpc.call('session/prompt', { sessionId: native, prompt: acpPromptBlocks }, rpcSafetyTimeoutMs);
       let result;
+      const timeoutSignal = new Promise(resolve => {
+        onTurnTimeout = () => resolve(undefined);
+        armTurnTimer(promptIdleMs);
+      });
       try {
         while (activeCall) {
-          result = await activeCall;
+          const raceOutcome = await Promise.race([
+            activeCall.then(value => ({ kind: 'settled', value })),
+            timeoutSignal.then(() => ({ kind: 'timeout' })),
+          ]);
+          if (raceOutcome.kind === 'timeout') {
+            onTurnTimeout = undefined;
+            clearTimeout(turnTimer);
+            approval.controller.abort();
+            const timedOutAt = Date.now();
+            const elapsedMs = Math.max(0, timedOutAt - startedAt);
+            const idleMs = Math.max(0, timedOutAt - lastActivityAt);
+            const reason = timedOutAt >= maxTurnDeadline ? 'max_turn_timeout' : 'idle_timeout';
+            let cancelRequested = false;
+            let settledAfterCancel = false;
+            const cancelGraceMs = Math.min(5000, Math.max(50, Number(prefs.cancelGraceMs) || 5000));
+            try {
+              cancelRequested = true;
+              const grace = new Promise(resolve => { graceTimer = setTimeout(() => resolve(false), cancelGraceMs); });
+              const settledClean = activeCall.then(() => true, () => false);
+              void this.cancel(native, cancelGraceMs).catch(() => {});
+              settledAfterCancel = Boolean(await Promise.race([settledClean, grace]));
+            } catch {
+              cancelRequested = false;
+            }
+            if (!settledAfterCancel) {
+              void activeCall.catch(() => {});
+              void this.rpc.close();
+            }
+            const pendingTools = [...activeTools.values()];
+            const timeoutDiagnostics = {
+              reason,
+              agent: this.spec.id,
+              native_session_id: native,
+              elapsed_ms: elapsedMs,
+              idle_ms: idleMs,
+              last_event_kind: lastEventKind,
+              last_tool: lastToolSummary,
+              pending_tools: pendingTools,
+              tool_calls_observed: toolCallCount,
+              changed_files_count: edits.size,
+              has_partial_answer: Boolean(answer),
+              cancel_requested: cancelRequested,
+              settled_after_cancel: settledAfterCancel,
+              session_resumable: true,
+              retry_safe: false,
+              recovery_action: 'inspect_session_and_workspace_before_resume',
+            };
+            const summaryParts = [
+              `${reason === 'max_turn_timeout' ? '达到单轮上限' : '无活动静默'} ${Math.round(idleMs / 1000)}s / 总耗时 ${Math.round(elapsedMs / 1000)}s`,
+              ...(lastToolSummary ? [`最后活动：${lastToolSummary}`] : []),
+              ...(pendingTools.length ? [`挂起工具：${pendingTools.join(', ')}`] : []),
+            ];
+            return {
+              answer,
+              status: 'unknown',
+              errorCode: 'ACP_PROMPT_TIMEOUT',
+              error: `ACP ${this.spec.id} 会话响应超时（${summaryParts.join('；')}）。已请求 session/cancel，请先核查会话与工作区状态后再决定是否续接，切勿盲目重跑。`,
+              timeoutDiagnostics,
+            };
+          }
+          result = raceOutcome.value;
           activeCall = relay?.queued.shift() ?? null;
+          if (activeCall) {
+            lastActivityAt = Date.now();
+            armTurnTimer(Math.max(50, Math.min(promptIdleMs, maxTurnDeadline - Date.now())));
+          }
         }
       } finally {
+        onTurnTimeout = undefined;
+        clearTimeout(turnTimer);
         if (relay) {
           for (const pending of relay.queued) void pending.catch(() => {});
           relay.queued.length = 0;

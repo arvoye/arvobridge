@@ -603,7 +603,7 @@ export const tools = {
         if (!task_id || client_request_id || mark_read || after_seq !== undefined || since_event_id !== undefined || output_offset) throw invalid('status 仅限单任务无游标查询。');
         const t = await request(taskPath(task_id), { query: { output_limit: 0 } });
         requireSupportedAgent(t.agent);
-        const unknown = t.error?.code === 'OUTCOME_UNKNOWN' || t.status === 'unknown';
+        const unknown = t.error?.code === 'OUTCOME_UNKNOWN' || t.error?.code === 'ACP_PROMPT_TIMEOUT' || t.status === 'unknown';
         return {
           task_id, session_id: t.session_id, agent: t.agent, status: t.status, stage: t.stage,
           ...(unknown ? { outcome: 'unknown', retry_safe: false } : {}),

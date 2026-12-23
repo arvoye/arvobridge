@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { agyQuota, codexQuota, createAgyQuotaReader, createDshQuotaReader, quotaChildEnvironment, readAgyQuota } from '../src/quotas.mjs';
+import { agyQuota, codexQuota, createAgyQuotaReader, createDshQuotaReader, quotaChildEnvironment, readAgyQuota, readDshCost } from '../src/quotas.mjs';
 
 test('normalizes legacy and multi-bucket Codex rate limits and unavailable responses', () => {
   const main = { limitId: 'codex', primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 1800000000 },
@@ -276,4 +276,63 @@ test('the Workbench balance key and push/daemon secrets are excluded from Agent 
   }
   assert.equal(child.DSH_HOME, env.DSH_HOME);
   assert.equal(env.workbench_dsh_balance_api_key === key, true);
+});
+
+test('quotaChildEnvironment strips daemon config, security, and gateway env flags', () => {
+  const clean = quotaChildEnvironment({
+    PATH: '/usr/bin',
+    WORKBENCH_DATA: '/tmp/state',
+    WORKBENCH_PROJECT_ROOTS: '/projects',
+    WORKBENCH_APPROVAL_KEY_SHA256: 'deadbeef',
+    WORKBENCH_STRICT_OPERATOR: '1',
+    WORKBENCH_OAUTH: '1',
+    WORKBENCH_MAINTENANCE: '1',
+    WORKBENCH_TURN_MAX_MS: '3600000',
+    WORKBENCH_ACP_IDLE_TIMEOUT_MS: '600000',
+    GATEWAY_PORT: '38782',
+    BRIDGE_TOKEN_FILE: '/tmp/bridge.token',
+    NTFY_TOPIC: 'workbench',
+  });
+  assert.equal(clean.PATH, '/usr/bin');
+  for (const k of [
+    'WORKBENCH_DATA', 'WORKBENCH_PROJECT_ROOTS', 'WORKBENCH_APPROVAL_KEY_SHA256',
+    'WORKBENCH_STRICT_OPERATOR', 'WORKBENCH_OAUTH', 'WORKBENCH_MAINTENANCE',
+    'WORKBENCH_TURN_MAX_MS', 'WORKBENCH_ACP_IDLE_TIMEOUT_MS',
+    'GATEWAY_PORT', 'BRIDGE_TOKEN_FILE', 'NTFY_TOPIC',
+  ]) {
+    assert.equal(Object.hasOwn(clean, k), false, `expected ${k} to be stripped`);
+  }
+});
+
+test('standaloneOnly AGY quota probe refuses legacy prompt fallback (-p /usage) to guarantee zero model inference', async () => {
+  const calls = [];
+  const res = await readAgyQuota('agy', '.', async (_cmd, args) => {
+    calls.push(args);
+    if (args[0] === '--version') return '1.5.21';
+    throw new Error('must never invoke prompt mode');
+  }, undefined, { standaloneOnly: true });
+  assert.deepEqual(calls, [['--version']]);
+  assert.equal(res.status, 'unavailable');
+  assert.equal(res.error.code, 'QUOTA_UNSUPPORTED');
+});
+
+test('readAgyQuota aborts immediately when AbortSignal is already aborted', async () => {
+  const ac = new AbortController();
+  ac.abort();
+  const res = await readAgyQuota(process.execPath, '.', undefined, ac.signal, { standaloneOnly: true });
+  assert.equal(res.status, 'unavailable');
+  assert.equal(res.error.reason, 'CLI_TIMEOUT');
+});
+
+test('readDshCost caches parsed ledger by mtime and size and invalidates on modification', async t => {
+  const file = ledgerFixture(t);
+  writeFileSync(file, JSON.stringify({ days: { '2026-12-10': { apiCost: 1.5, apiCostCny: 10.5 } } }));
+  const a = await readDshCost({ WORKBENCH_DSH_LEDGER_PATH: file });
+  const b = await readDshCost({ WORKBENCH_DSH_LEDGER_PATH: file });
+  assert.equal(a.status, 'available');
+  assert.equal(a, b, 'unchanged file should return cached object without reparsing');
+  writeFileSync(file, JSON.stringify({ days: { '2026-12-10': { apiCost: 1.5 }, '2026-12-11': { apiCost: 2.0 } } }));
+  const c = await readDshCost({ WORKBENCH_DSH_LEDGER_PATH: file });
+  assert.notEqual(c, b);
+  assert.equal(c.amount, 3.5);
 });

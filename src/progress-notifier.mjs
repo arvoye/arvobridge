@@ -102,7 +102,17 @@ export function normalizeNotificationConfig(raw, base = DEFAULT_NOTIFICATION_CON
   if (raw === undefined || raw === null) return merged;
   if (typeof raw === 'string') {
     const mode = raw.trim().toLowerCase();
-    if (mode === 'default' || mode === 'normal' || mode === 'recommended') {
+    if (mode === 'default') return merged;
+    if (mode === 'normal' || mode === 'recommended') {
+      return {
+        ...merged,
+        progress_enabled: true,
+        progress_mode: merged.progress_mode === 'off' ? DEFAULT_NOTIFICATION_CONFIG.progress_mode : merged.progress_mode,
+        silence_enabled: true,
+        enabled_events: [...DEFAULT_ENABLED_PUSH_EVENTS],
+      };
+    }
+    if (mode === 'factory_default') {
       return {
         ...DEFAULT_NOTIFICATION_CONFIG,
         progress_tiers: DEFAULT_NOTIFICATION_CONFIG.progress_tiers.map(t => ({ ...t })),

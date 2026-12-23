@@ -3,7 +3,7 @@
 </p>
 <p align="center"><strong>Think in chat. Build locally.</strong> · <a href="#quick-start">Quick start</a> · <a href="./README.zh-CN.md">简体中文</a></p>
 
-<p align="center"><strong>v0.7.0</strong> · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
+<p align="center"><strong>v0.8.0</strong> · Node.js 24+ · <a href="./LICENSE">AGPL-3.0-only</a></p>
 
 Talk through an idea in ChatGPT. Once you’ve picked a plan, tell it what to do next, right there in the conversation. ArvoBridge uses MCP to send the work to **Codex, Antigravity (AGY) or DeepSeek Harness (DSH)** on your computer and bring progress and results back to chat.
 
@@ -110,7 +110,7 @@ So I wrote v0.1, just enough to get me through that routine. I’ve built most o
 
 [Deployment](./DEPLOYMENT.md) · [Advanced setup](./docs/DEPLOYMENT-ADVANCED.md) · [Architecture and agent support](./docs/ARCHITECTURE.md) · [Changelog](./CHANGELOG.md)
 
-- Refresh the MCP tool list after upgrading to v0.7.0. Inline galleries and chat attachments depend on the host. Mobile approval and file exchange pages are currently in Chinese.
-- Earlier Windows checks covered public ChatGPT OAuth on v0.5.0 and a clean install with isolated OAuth testing on v0.6.0. Background services and public routing on macOS and Linux still need verification on the target machine.
+- Upgrading from v0.7.0 keeps the same 9-tool MCP schema (refresh the MCP tool list if upgrading from v0.6.x or earlier). AGY quota readback uses read-only `agy usage --json` (AGY CLI >= 1.5.22) and degrades to `QUOTA_UNSUPPORTED` on older versions without invoking model inference. Inline galleries and chat attachments depend on the host. Mobile approval and file exchange pages are currently in Chinese.
+- Full Windows isolated clean-checkout checks (`npm ci`, `doctor`, `smoke`, `135/135` tests, and `v0.7.0` state upgrade) passed on the functionally identical pre-rename candidate before the `v0.8.0` version bump, followed by syntax and version checks on `v0.8.0`. Earlier Windows checks covered public ChatGPT OAuth on v0.5.0 and isolated OAuth testing on v0.6.0. Live external CLIs, public OAuth on v0.8.0, and macOS/Linux background services and public routing still need verification on the target machine.
 
 [Contributing](./CONTRIBUTING.md) · [Third-party notices](./THIRD_PARTY_NOTICES.md) · [AGPL-3.0-only](./LICENSE)

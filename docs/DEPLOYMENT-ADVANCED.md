@@ -110,11 +110,13 @@ The gateway does not print per-request logs. Diagnose issues using client errors
 | Token exchange returns `invalid_target` | `resource` is not the full `https://<host>/mcp/workbench-bridge` URL | Configure the complete MCP URL in your client; tokens bind strictly to that resource |
 | Reusing an authorization code fails | OAuth authorization codes are single-use | Expected behavior; restart authorization from the client |
 | Cannot stop an old ngrok process when switching backends | The old agent runs under another account or elevated privileges | Inspect and manage tunnels via the local ngrok Agent API (default `http://127.0.0.1:4040/api/tunnels`) |
+| ACP task stops with `ACP_PROMPT_TIMEOUT` (`retry_safe: false`) | Idle or max-turn timeout hit while waiting for an ACP agent (`session/cancel` requested) | Inspect session history and `git status` before resuming instead of blindly retrying; adjust `WORKBENCH_ACP_IDLE_TIMEOUT_MS` or `WORKBENCH_TURN_MAX_MS` in `.env.local` if long silent steps are expected |
+| AGY quota reports `QUOTA_UNSUPPORTED` | Installed AGY CLI is older than `1.5.22` and lacks read-only `agy usage --json` | Upgrade AGY CLI to `>= 1.5.22` for zero-inference quota reads; AGY task execution itself is unaffected |
 
 ## Running, upgrading, and platform scope
 
 - **Separate processes**: Run ArvoBridge and your HTTPS tunnel independently. If your public hostname changes, update `.env.local`, restart ArvoBridge, and update the URL in your MCP client and ntfy app.
-- **Clean upgrades**: Wait for active tasks and pending approvals to finish, stop ArvoBridge, pull the update, run `npm ci`, and start again. Refresh the tool list in your MCP client if tool schemas changed. Keep your state directory and credentials intact across upgrades.
+- **Clean upgrades and rollback**: Wait for active tasks and pending approvals to finish, stop ArvoBridge, pull the update, run `npm ci`, and start again. Upgrading from `v0.7.0` to `v0.8.0` preserves the state directory, credentials, and MCP tool schema; refresh the tool list in your MCP client when upgrading from `v0.6.x` or earlier. To roll back, stop ArvoBridge, check out the previous tag (for example `git checkout v0.7.0`), run `npm ci`, and restart.
 - **Platform scope**: Full installation checks, automated tests, and live public OAuth acceptance were verified on Windows with Node.js 24. Equivalent POSIX commands are provided, while macOS/Linux background supervision and public routing still require verification on the target machine.
 
 ## Optional Python document extractors
@@ -125,7 +127,7 @@ Node.js handles plain-text reading and original file transfers directly. Python 
 
 ## Notification recovery and retention
 
-- **Retention limits**: v0.6.x queues up to 64 important pending ntfy notices for up to 12 hours (subject to shorter action deadlines and a finite retry budget). The built-in receiver retains up to 200 messages for up to 12 hours.
+- **Retention limits**: v0.6.0+ queues up to 64 important pending ntfy notices for up to 12 hours (subject to shorter action deadlines and a finite retry budget). The built-in receiver retains up to 200 messages for up to 12 hours.
 - **Deduplication & links**: Each delivery uses a stable receipt key on the built-in private receiver (external ntfy servers may ignore it). Open links only inside your trusted private channel, and use a cursor for offline replay. Read-only details reuse bounded event history; closed or expired approvals and questions cannot be resumed from old links.
 - **Diagnostics**: Check sender status, the receiver's `/v1/health`, the phone's subscription and VPN route, and lock-screen delivery separately. An HTTP receipt confirms server acceptance. Sustained delivery issues are logged locally and can alert over other configured channels, then report recovery once acceptance resumes—with no extra monitor process or model calls.
 

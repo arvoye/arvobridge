@@ -24,6 +24,7 @@ let effort = 'medium';
 let mode = 'default';
 let pendingPermission;
 let pendingSteer;
+let pendingHang;
 const isAgy = provider === 'agy';
 const groupedModel = JSON.stringify(['fixture-provider', 'fixture-model']);
 const options = () => [
@@ -142,6 +143,12 @@ for await (const line of createInterface({ input: process.stdin })) {
         result = { stopReason: 'end_turn' };
         break;
       }
+      if (text === 'hang after tool' || text === 'hang ignore cancel') {
+        pendingHang = { id, sessionId: params.sessionId, ignoreCancel: text === 'hang ignore cancel' };
+        chunk(params.sessionId, 'agent_message_chunk', 'Started long command...');
+        update(params.sessionId, 'tool_call', { toolCallId: 'cmd-1', kind: 'execute', title: 'Run slow verification', status: 'in_progress' });
+        continue;
+      }
       if (text === 'request permission') {
         pendingPermission = { id, sessionId: params.sessionId };
         send({ id: 'fixture-permission', method: 'session/request_permission', params: {
@@ -162,6 +169,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       writeFileSync(path, JSON.stringify(sessions));
       chunk(params.sessionId, 'agent_message_chunk', reply);
       result = { stopReason: 'end_turn' };
+      break;
+    }
+    case 'session/cancel': {
+      if (pendingHang && pendingHang.sessionId === params.sessionId && !pendingHang.ignoreCancel) {
+        const prev = pendingHang;
+        pendingHang = undefined;
+        send({ id: prev.id, result: { stopReason: 'cancelled' } });
+      }
+      result = {};
       break;
     }
     default: result = {};

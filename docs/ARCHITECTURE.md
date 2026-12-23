@@ -9,7 +9,7 @@ Exact capabilities depend on each agent's installed version and runtime. Check t
 | Agent | Runtime and native sessions | ArvoBridge turn controls and inputs | Quota source |
 | --- | --- | --- | --- |
 | Codex | App Server, resume and fork | Native steering and interrupt, local images, skills, review, and per-turn fast mode | App Server rate limits |
-| Antigravity (AGY) | ACP, resume and fork when available | Native steering and cancel, local images, and installed slash commands | CLI quota snapshots with cache |
+| Antigravity (AGY) | ACP, resume and fork when available | Native steering and cancel, local images, and installed slash commands | Read-only `agy usage --json` (`>= 1.5.22`, zero inference) with 3-min cache / 30-min SWR |
 | DeepSeek Harness (DSH) | ACP, native history and resume where supported | Queues follow-ups when native steering is unavailable | Optional read-only balance and local ledger |
 | Custom ACP | Configured via `WORKBENCH_CONFIG`, invoked through local REST | Depends on advertised ACP capabilities | Agent-specific |
 
@@ -48,7 +48,7 @@ The execution service applies the same workspace and file-path checks after loop
 
 Use `handoff_mode: "inline"` or `"file"` for an explicit transfer. A tracked source ID alone can be a reference only. The receipt describes the visible window. With `workbench_sessions` action `read`, pass the receiving `session_id`, `task_id` and `handoff_range` containing the snapshot hash, message index, UTF-16 start and length (1–4000). Changed snapshots or workspace mismatches fail closed. The equivalent endpoint is `GET /api/sessions/:id/handoff`.
 
-`GET /api/dispatch-receipt` looks up a request key. A missing receipt leaves delivery uncertain. JSON persists critical transitions immediately and coalesces progress updates over ten seconds. Shutting down flushes pending changes.
+`GET /api/dispatch-receipt` looks up a request key. A missing receipt leaves delivery uncertain. JSON persists critical transitions immediately and coalesces progress updates over ten seconds. Shutting down flushes pending changes and aborts in-flight agent/quota probes. When an ACP prompt hits its idle or max-turn timeout, ArvoBridge requests `session/cancel`, closes stuck connections if cancel does not settle, and returns structured `ACP_PROMPT_TIMEOUT` diagnostics with `retry_safe: false`.
 
 ## Source and configuration
 

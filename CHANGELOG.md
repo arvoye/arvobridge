@@ -2,6 +2,20 @@
 
 `v0.5.0` is the first public release of ArvoBridge. Versions `0.1.0` through `0.4.0` were internal milestones of Personal AI Workbench / Workbench Bridge. The early entries are reconstructed from retained local tags, source changes, README and validation records. Later internal milestones summarize when related capabilities were consolidated; they do not imply that every capability first appeared at that exact version.
 
+## 0.8.0 — Agent Lifecycle, Zero-Inference Quotas & Caching
+
+### Reliability and native agent lifecycle
+- **ACP timeout diagnostics & graceful cancel**: Added idle and max-turn timeout tracking (`WORKBENCH_ACP_IDLE_TIMEOUT_MS`, default `600000`; `WORKBENCH_TURN_MAX_MS`, default `3600000`) for ACP prompts. On timeout, ArvoBridge sends `session/cancel`, closes unresponsive RPC connections after a short grace period, and returns structured `ACP_PROMPT_TIMEOUT` diagnostics with `retry_safe: false` (including `workbench_poll(detail: "status")` reporting `outcome: "unknown", retry_safe: false`).
+- **Shutdown probe cleanup & child env isolation**: `Workbench.close()` now aborts in-flight agent and quota probes and terminates hung quota child process trees (`taskkill /T /F` on Windows, `SIGKILL` on POSIX). Expanded `quotaChildEnvironment()` stripping so child quota probes never inherit bridge daemon, gateway, or maintenance env flags.
+
+### Zero-inference quotas and caching
+- **Zero-inference AGY quota boundary**: Enforced read-only `agy usage --json` (`standaloneOnly: true`) in Workbench quota reads. AGY CLI versions older than `1.5.22` now return `QUOTA_UNSUPPORTED` instead of falling back to `-p /usage` prompt mode; AGY task execution is unaffected.
+- **Reduced subprocess and parse churn**: Raised AGY quota timeout to 30s and fresh cache TTL to 3 minutes (30-minute SWR window), cached `agy --version` and DSH `ledger.json` reads by `(mtimeMs, size)`, and bounded probe cache map growth.
+
+### Fixes & documentation
+- **Notification preset inheritance**: Applying `'default'`, `'normal'`, or `'recommended'` over a parent notification layer now preserves inherited custom timing and silence limits across all four configuration layers (including project defaults), while `'normal'`/`'recommended'` still re-enables recommended events when overriding `'silent'` or `'completed_and_errors'`. Added explicit `'factory_default'` reset support.
+- **Regression tests & docs**: Fixed a hardcoded calendar date in `test/quota-alerts.test.mjs`, added lifecycle/quota/inheritance regression tests, and updated deployment, troubleshooting, upgrade/rollback, and architecture notes. Drop-in upgrade from `v0.7.0` with no schema or dependency changes.
+
 ## 0.7.0 — Native Agent Collaboration
 
 ### Compatibility and continuity

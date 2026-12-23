@@ -8,8 +8,20 @@ export function taskStatus(job) {
 }
 
 export function taskError(job) {
-  if (job.status === 'unknown') return { code: 'OUTCOME_UNKNOWN', message: job.error || '任务结果待核对' };
-  if (job.status === 'failed') return { code: job.errorCode || 'AGENT_FAILED', message: job.error || 'Agent 执行失败' };
+  if (job.status === 'unknown') {
+    return {
+      code: job.errorCode || 'OUTCOME_UNKNOWN',
+      message: job.error || '任务结果待核对',
+      ...(job.timeoutDiagnostics ? { diagnostics: job.timeoutDiagnostics } : {}),
+    };
+  }
+  if (job.status === 'failed') {
+    return {
+      code: job.errorCode || 'AGENT_FAILED',
+      message: job.error || 'Agent 执行失败',
+      ...(job.timeoutDiagnostics ? { diagnostics: job.timeoutDiagnostics } : {}),
+    };
+  }
   return null;
 }
 
@@ -68,11 +80,15 @@ export function classifyTaskError(job) {
   const err = taskError(job);
   if (!err) return null;
   const msg = String(err.message || '');
-  if (job.status === 'unknown' || err.code === 'OUTCOME_UNKNOWN') {
+  if (job.status === 'unknown' || err.code === 'OUTCOME_UNKNOWN' || err.code === 'ACP_PROMPT_TIMEOUT') {
+    const diag = job.timeoutDiagnostics;
     return {
-      category: 'outcome_unknown',
+      category: diag ? 'acp_timeout' : 'outcome_unknown',
       retry_safe: false,
-      hint: '任务在执行期间中断或结果未确认，切勿盲目重跑写操作；请先核对 git status 与已改动文件再决定是否续接。',
+      ...(diag ? { timeout_diagnostics: diag } : {}),
+      hint: diag
+        ? `ACP 响应超时（静默 ${Math.round(diag.idle_ms / 1000)}s${diag.last_tool ? `，最后工具：${diag.last_tool}` : ''}）；已请求取消但可能存在未确认副作用，请先核查会话历史与 git status 后再决定续接，切勿盲目重跑。`
+        : '任务在执行期间中断或结果未确认，切勿盲目重跑写操作；请先核对 git status 与已改动文件再决定是否续接。',
     };
   }
   if (err.code === 'CODEX_LOCKED') {
